@@ -1,0 +1,19 @@
+services:
+  youtube-clipper:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: youtube-clipper
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./clips:/app/clips
+      - ./data:/app/data
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - PORT=3000
+      - OUTPUT_DIR=/app/clips
+      - STATE_FILE=/app/data/poller-state.json
+    restart: unless-stopped

@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>YouTube Hype Clipper v1.1</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&family=Google+Sans+Text:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Top Navigation Bar -->
+    <header class="top-bar">
+      <div class="logo">
+        <svg class="sparkle-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2Z" fill="url(#gemini-grad)"/>
+          <defs>
+            <linearGradient id="gemini-grad" x1="3" y1="2" x2="21" y2="20" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#4285F4"/>
+              <stop offset="0.5" stop-color="#9B72CB"/>
+              <stop offset="1" stop-color="#D96570"/>
+            </linearGradient>
+          </defs>
+        </svg>
+        <span class="logo-title">Hype Clipper <span class="version-tag">v1.1</span></span>
+      </div>
+      <div class="top-actions">
+        <button id="view-history-btn" class="pill-btn secondary" title="View previously generated clips">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+          </svg>
+          Saved Library (<span id="saved-count">0</span>)
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="main-content">
+      <!-- Gemini Center Prompt Hero Section -->
+      <section id="hero-section" class="hero-section">
+        <div class="hero-header">
+          <h1 class="gemini-title">Where clips begin</h1>
+          <p class="gemini-subtitle">Paste any YouTube video or channel link. Detected chapters, heatmaps, and hype peaks preview automatically.</p>
+        </div>
+
+        <!-- Center Floating Gemini-Style Input -->
+        <div class="omnibar-wrapper">
+          <form id="clip-form" class="omnibar">
+            <div class="omnibar-leading-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/>
+              </svg>
+            </div>
+            <input
+              type="text"
+              id="url-input"
+              class="omnibar-input"
+              placeholder="Paste YouTube link (auto-inspects in 300ms)..."
+              autocomplete="off"
+              spellcheck="false"
+              required
+            />
+            <button type="button" id="clear-input-btn" class="clear-btn" aria-label="Clear input" hidden>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M18 6L6 18M6 6l12 12"/>
+              </svg>
+            </button>
+            <div id="input-inspect-spinner" class="input-spinner" hidden></div>
+          </form>
+
+          <!-- Configuration Controls: Duration & Crop Mode -->
+          <div class="omnibar-options">
+            <div class="option-group">
+              <span class="option-label">Cut Time:</span>
+              <button type="button" class="chip duration-chip" data-duration="10">10s</button>
+              <button type="button" class="chip duration-chip" data-duration="20">20s</button>
+              <button type="button" class="chip duration-chip" data-duration="30">30s</button>
+              <button type="button" class="chip duration-chip active" data-duration="40">40s</button>
+              <button type="button" class="chip duration-chip" data-duration="60">60s</button>
+              <button type="button" class="chip duration-chip" id="full-chapter-chip" data-duration="full">Full Chapter</button>
+            </div>
+            <div class="option-group">
+              <span class="option-label">Mobile Fit (9:16):</span>
+              <button type="button" class="chip crop-chip active" data-crop="blur_bg" title="Keep 100% of video uncropped, centered on 9:16 mobile canvas with blurred background">Fit 9:16 (Blur BG)</button>
+              <button type="button" class="chip crop-chip" data-crop="pad_black" title="Keep 100% of video uncropped, centered on 9:16 mobile canvas with black bars">Fit 9:16 (Black Bars)</button>
+              <button type="button" class="chip crop-chip" data-crop="original" title="Keep original video aspect ratio and resolution (no 9:16 canvas)">Original Size</button>
+              <button type="button" class="chip crop-chip" data-crop="center" title="Zoom in to fill 9:16 (crops video edges)">Crop 9:16 (Zoom)</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Auto-Preview Inspection Card (FR-1, FR-2, FR-4) -->
+      <section id="preview-section" class="preview-section" hidden>
+        <div class="glass-card preview-card">
+          <div class="preview-header">
+            <div class="preview-info-block">
+              <div class="badge-row">
+                <span id="preview-source-badge" class="badge">Chapters</span>
+                <span id="preview-duration-badge" class="badge secondary">Duration</span>
+              </div>
+              <h2 id="preview-video-title" class="preview-video-title">Video Title</h2>
+            </div>
+            <button type="button" id="render-btn" class="render-action-btn">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polygon points="5 3 19 12 5 21 5 3"/>
+              </svg>
+              <span>Render Selected Clips (<span id="selected-clips-count">0</span>)</span>
+            </button>
+          </div>
+
+          <!-- Empty State: "The videos doesnt have metadata yet" (FR-4) -->
+          <div id="preview-empty-state" class="preview-empty-state" hidden>
+            <div class="empty-icon">⚠️</div>
+            <h3 class="empty-title">The videos doesnt have metadata yet</h3>
+            <p class="empty-subtitle">This video currently has no structured chapters, replay heatmap, or live chat data available.</p>
+            <div class="ai-hold-note">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+              </svg>
+              <span>Note: AI transcript &amp; audio spike auto-segmentation is planned for a future update (on hold).</span>
+            </div>
+          </div>
+
+          <!-- Interactive Chapters & Peaks Checklist (FR-2) -->
+          <div id="preview-checklist-container" class="checklist-container">
+            <div class="checklist-toolbar">
+              <label class="master-checkbox-label">
+                <input type="checkbox" id="master-select-all" checked>
+                <span>Select All (<span id="total-segments-count">0</span> segments)</span>
+              </label>
+              <span class="active-cut-note">Cut Range: <strong id="active-cut-label">40s</strong></span>
+            </div>
+
+            <div id="checklist-items" class="checklist-items">
+              <!-- Dynamically populated segment items -->
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Live Job Execution / Progress Card -->
+      <section id="progress-section" class="progress-section" hidden>
+        <div class="glass-card progress-card">
+          <div class="progress-header">
+            <div class="pulse-indicator"></div>
+            <div class="progress-title-block">
+              <h3 id="progress-stage-title">Rendering clips...</h3>
+              <p id="progress-detail-message">Processing 9:16 vertical video slices</p>
+            </div>
+            <span id="progress-percentage" class="progress-percent">0%</span>
+          </div>
+
+          <div id="retry-row" class="retry-row" hidden>
+            <button type="button" id="retry-btn" class="pill-btn">Retry</button>
+          </div>
+
+          <div class="progress-bar-container">
+            <div id="progress-bar-fill" class="progress-bar-fill" style="width: 0%;"></div>
+          </div>
+
+          <!-- Collapsible Terminal Log -->
+          <details class="log-details" open>
+            <summary class="log-summary">Pipeline Execution Log</summary>
+            <div id="log-console" class="log-console">
+              <div class="log-line info">Waiting for processing events...</div>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <!-- Results Display Section -->
+      <section id="results-section" class="results-section" hidden>
+        <div class="results-header">
+          <div>
+            <div class="badge-row">
+              <span id="result-source-badge" class="badge">Chapters</span>
+              <span id="result-clips-count-badge" class="badge secondary">1 Clip</span>
+            </div>
+            <h2 id="result-video-title" class="result-video-title">Video Title</h2>
+          </div>
+          <a id="result-yt-link" href="#" target="_blank" rel="noopener noreferrer" class="pill-btn secondary">
+            Open in YouTube
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3"/>
+            </svg>
+          </a>
+        </div>
+
+        <!-- Rendered 9:16 Video Clips Grid -->
+        <div id="clips-grid" class="clips-grid">
+          <!-- Dynamically populated vertical video cards -->
+        </div>
+      </section>
+
+      <!-- History / Past Clips Shelf -->
+      <section id="history-section" class="history-section">
+        <div class="section-title-row">
+          <h2 class="section-title">Saved Library</h2>
+          <span class="section-subtitle">Videos previously analyzed and rendered</span>
+        </div>
+        <div id="history-grid" class="history-grid">
+          <!-- Dynamically populated history cards -->
+        </div>
+        <div id="history-empty" class="history-empty" hidden>
+          <p>No saved clips yet. Paste a YouTube link above to generate vertical shorts!</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

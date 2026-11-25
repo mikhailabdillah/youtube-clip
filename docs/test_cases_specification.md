@@ -1,0 +1,173 @@
+# Test Cases Specification
+
+Automated coverage: `pnpm test` runs `test/peakDetector.test.ts` (TC-01, TC-02, TC-03, TC-07 and chapter edge cases).
+
+**Project:** Project Clipping (`youtube-hype-clipper`)  
+**Scope:** Unit Tests, Integration Tests, Edge Cases, and End-to-End Verification  
+
+---
+
+## 1. Chapter-First Multi-Part Splitting Tests
+
+### TC-01: Standard Chapter Multi-Part Splitting with Trailing Remainder (User Reference Case)
+* **Objective:** Verify that a chapter longer than `cutDurationSeconds` is split sequentially into `Part 1..N`, preserves the exact remaining duration on the final part, and outputs filenames matching `clip_{N}_{chapter}_part-{N}_{datetime}.mp4` with an all-numeric timestamp.
+* **Preconditions:**
+  * Video has Chapter 1 (`"Intro"`) spanning `00:00` (`0s`) to `02:30` (`150s`).
+  * `cutDurationSeconds` is set to `40`.
+  * Render timestamp is `2026-11-25 16:06:00` (`20261125160600`).
+* **Steps:**
+  1. Run `buildClipsFromChapters([{ start_time: 0, end_time: 150, title: "Intro" }], 600, 40)`.
+  2. Inspect the returned `ClipCandidate[]` array and generated filenames via `buildOutputFilename()`.
+* **Expected Result:**
+  * Returns **4** `ClipCandidate` objects:
+    * **Rank 1:** `Intro (Part 1/4)` | `00:00:00 -> 00:00:40` | `durationSeconds: 40` | `clip_1_intro_part-1_20261125160600.mp4`
+    * **Rank 2:** `Intro (Part 2/4)` | `00:00:40 -> 00:01:20` | `durationSeconds: 40` | `clip_2_intro_part-2_20261125160600.mp4`
+    * **Rank 3:** `Intro (Part 3/4)` | `00:01:20 -> 00:02:00` | `durationSeconds: 40` | `clip_3_intro_part-3_20261125160600.mp4`
+    * **Rank 4:** `Intro (Part 4/4)` | `00:02:00 -> 00:02:30` | `durationSeconds: 30` | `clip_4_intro_part-4_20261125160600.mp4`
+  * Every `{datetime}` segment matches `/^\d{14}$/` (all numbers, no separators).
+
+### TC-02: Multiple Chapters Sequential Numbering & Cut Duration Presets (`10s`, `20s`, `Full Chapter`)
+* **Objective:** Verify global `rank` increments continuously across multiple chapters (`1..N`) while `part-{N}` resets per chapter (`1..M`).
+* **Preconditions:**
+  * Chapter 1 (`"Warm Up"`): `00:00`–`00:25` (`25s`), Chapter 2 (`"Main Topic"`): `00:25`–`00:45` (`20s`).
+* **Steps:**
+  1. Execute `buildClipsFromChapters` with `cutDurationSeconds = 10`.
+  2. Execute `buildClipsFromChapters` with `cutDurationSeconds = null` (`Full Chapter`).
+* **Expected Result:**
+  * At `10s`: Returns 5 clips:
+    * `clip_1_warm_up_part-1_{datetime}.mp4` (`10s`)
+    * `clip_2_warm_up_part-2_{datetime}.mp4` (`10s`)
+    * `clip_3_warm_up_part-3_{datetime}.mp4` (`5s`)
+    * `clip_4_main_topic_part-1_{datetime}.mp4` (`10s`)
+    * `clip_5_main_topic_part-2_{datetime}.mp4` (`10s`)
+  * At `Full Chapter` (`null`): Returns 2 clips:
+    * `clip_1_warm_up_part-1_{datetime}.mp4` (`00:00:00 -> 00:00:25`)
+    * `clip_2_main_topic_part-1_{datetime}.mp4` (`00:00:25 -> 00:00:45`)
+
+### TC-03: Trailing Micro-Clip Merging (`< 3s` Remainder)
+* **Objective:** Prevent broken 1–2 second trailing clips when a chapter length leaves a tiny remainder.
+* **Preconditions:**
+  * Chapter 1 (`"Outro"`) spans `00:00` to `00:42` (`42s`); `cutDurationSeconds = 20`; `minPartDurationSeconds = 3`.
+* **Steps:**
+  1. Call `buildClipsFromChapters`.
+* **Expected Result:**
+  * Returns **2** clips instead of 3:
+    * `clip_1_outro_part-1_{datetime}.mp4`: `00:00:00 -> 00:00:20` (`20s`)
+    * `clip_2_outro_part-2_{datetime}.mp4`: `00:00:20 -> 00:00:42` (`22s` — the `2s` remainder is merged into Part 2).
+
+---
+
+## 2. Detection Fallback Hierarchy & Empty Metadata Tests
+
+### TC-04: Fallback A — No Chapters, Official Heatmap Available
+* **Objective:** Verify seamless fallback to `meta.heatmap` when `meta.chapters` is `null` or `[]`, and verify filename generation when no chapter title exists.
+* **Preconditions:**
+  * Video metadata has `chapters: null` and `heatmap` with spikes at `120s` (`0.95`), `135s` (`0.82` — within 60s gap), and `450s` (`0.78`).
+* **Steps:**
+  1. Run `findTopHypePeaks(segments, duration, "heatmap")` (or `detectHypeClips(videoUrl)` on a real video).
+* **Expected Result:**
+  * `source` is `"heatmap"`.
+  * Spike at `135s` is suppressed due to `minGapSeconds = 60`.
+  * Returns 2 clips saved as `clip_1_heatmap_part-1_{datetime}.mp4` and `clip_2_heatmap_part-1_{datetime}.mp4`.
+
+### TC-05: Fallback B — Fresh Ended Live Stream (No Chapters, No Heatmap, Live Chat Available)
+* **Objective:** Verify NDJSON stream parsing and `[1, 2, 1]` smoothing on archived `.live_chat.json`.
+* **Preconditions:**
+  * Video metadata has `chapters: null`, `heatmap: null`, and an archived `.live_chat.json` with a burst of 80 messages + 5 SuperChats between `01:10:00` and `01:10:20`.
+* **Steps:**
+  1. Run `detectHypeClips(videoUrl)`.
+* **Expected Result:**
+  * `source` is `"live_chat"`.
+  * Peak timestamp falls inside `01:10:00 -> 01:10:20` with `hypeScore = 1.0`, saved as `clip_1_live_chat_part-1_{datetime}.mp4`.
+  * Temporary `yt-chat-*` directory is deleted after parsing.
+
+### TC-06: Fresh Upload with Zero Metadata (Empty State Handling)
+* **Objective:** Verify graceful handling when a video uploaded minutes/hours ago has no chapters, no heatmap, and no live chat replay.
+* **Preconditions:**
+  * Brand-new standard upload (`chapters: null`, `heatmap: null`, no `live_chat` subtitle track).
+* **Steps:**
+  1. Paste URL into Web UI or run `detectHypeClips(videoUrl)`.
+* **Expected Result:**
+  * No unhandled exception or crash occurs.
+  * Returns `clips: []` and displays the exact message: **`"The videos doesnt have metadata yet"`**.
+
+---
+
+## 3. Input Validation & 300ms Debounce UI Tests
+
+### TC-07: Multi-Format YouTube URL Extraction
+* **Objective:** Verify `resolveInput()` (`src/pipeline.ts`) accurately extracts 11-character IDs across all supported URL formats and rejects everything else before `yt-dlp` runs.
+* **Test Inputs:**
+  * `https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s` $\rightarrow$ `dQw4w9WgXcQ`
+  * `https://youtu.be/dQw4w9WgXcQ?si=abc123` $\rightarrow$ `dQw4w9WgXcQ`
+  * `https://www.youtube.com/live/dQw4w9WgXcQ?feature=share` $\rightarrow$ `dQw4w9WgXcQ`
+  * `https://www.youtube.com/shorts/dQw4w9WgXcQ` $\rightarrow$ `dQw4w9WgXcQ`
+  * `dQw4w9WgXcQ` $\rightarrow$ `dQw4w9WgXcQ`
+  * `https://vimeo.com/123456` $\rightarrow$ rejected (`"Only YouTube links are supported"`)
+  * `--exec=whoami`, `https://evilyoutube.com/watch?v=...`, `watch?v=../../etc` $\rightarrow$ rejected
+
+### TC-08: Web UI 300ms Debounced Link Paste Preview
+* **Objective:** Verify that pasting or editing a URL in the Web UI triggers exactly one `POST /api/inspect` call 300ms after input settles.
+* **Steps:**
+  1. Open Web UI (`http://localhost:3000`) with browser Network tab open.
+  2. Paste a valid YouTube URL with chapters into the input box.
+  3. Within 100ms, replace it with a second valid YouTube URL.
+* **Expected Result:**
+  * Only **1** network request to `/api/inspect` is sent (for the second URL), fired ~300ms after the second paste.
+  * Chapter list and part breakdown render in the UI preview table before clicking "Render Clips".
+
+---
+
+## 4. Video Processing, Rendering & Filename Verification Tests
+
+### TC-09: Partial Section Download, 9:16 Vertical Encoding & Output Filename Regex
+* **Objective:** Verify byte-range slicing, video dimensions, codecs, temp file cleanup, and strict filename compliance.
+* **Steps:**
+  1. Render a `40s` clip for Chapter 1 (`"Intro"`, Part 1) with `CROP_MODE=center`.
+  2. Render the same `40s` clip with `CROP_MODE=blur_bg`.
+  3. Run `ffprobe -v error -show_entries stream=width,height,codec_name -of json <output.mp4>`.
+* **Expected Result:**
+  * Both outputs report `width: 1080`, `height: 1920`, video `codec_name: "h264"`, audio `codec_name: "aac"`.
+  * Output filename matches regex `/^clip_\d+_[a-z0-9_]+_part-\d+_\d{14}\.mp4$/` (e.g., `clip_1_intro_part-1_20261125160600.mp4`).
+  * `blur_bg` output displays full 16:9 frame centered over blurred vertical bars.
+  * Video stream reports `pix_fmt: "yuv420p"` and `profile: "High"`.
+  * No `*_raw.mp4` file remains in `./clips/<videoId>/`.
+  * The clip plays in the Web UI result card (no `video.error`).
+
+### TC-09b: Audio-Only Slice Is Rejected (Playback Regression)
+* **Objective:** Guard against the 2026-11-25 bug where clips rendered with no video stream.
+* **Steps:**
+  1. Feed `downloadAndCropClip` a source where `yt-dlp` can only return audio (e.g. formats hidden by a failed n-challenge), or run `ffprobe -select_streams v:0` on an audio-only MP4.
+* **Expected Result:**
+  * The clip fails with `"Downloaded slice has no video stream..."`; no final MP4 is left on disk.
+  * Other clips in the same render job still complete; the job log lists the failed clip.
+
+### TC-09c: Path Traversal & Bad Render Input
+* **Steps:**
+  1. `curl --path-as-is -X DELETE localhost:3000/api/clips/..`
+  2. `POST /api/render` with `videoId: "../../x"`.
+* **Expected Result:** Both return `400` and nothing is deleted or written.
+
+### TC-10: Hybrid Proxy Routing & `cookies.txt` Flag Injection
+* **Objective:** Verify residential proxy bandwidth conservation and cookie attachment.
+* **Preconditions:**
+  * `./data/cookies.txt` exists on disk and `YTDLP_PROXY_URL=http://user:pass@proxy:8080`.
+* **Steps:**
+  1. Inspect argument array from `getYtDlpAntiBlockArgs(true)` (metadata/chat calls).
+  2. Inspect argument array from `getYtDlpAntiBlockArgs(false)` (video slice download).
+* **Expected Result:**
+  * `getYtDlpAntiBlockArgs(true)` includes `--cookies ./data/cookies.txt`, `--proxy http://user:pass@proxy:8080`, and `--force-ipv4`.
+  * `getYtDlpAntiBlockArgs(false)` includes `--cookies ./data/cookies.txt` and `--force-ipv4`, and **omits** `--proxy`.
+
+---
+
+## 5. Background Channel Poller Tests
+
+### TC-11: First-Boot Seeding & Retry Backoff Queue
+* **Objective:** Verify that existing videos are not clipped on initial boot and that newly ended live streams retry up to 6 times.
+* **Steps:**
+  1. Delete `./data/poller-state.json` and start `pnpm run daemon`.
+  2. Simulate a newly ended live stream with empty metadata (`attempts = 0`).
+* **Expected Result:**
+  * On boot, recent 10 videos are added to `processedVideoIds` with 0 downloads triggered.
+  * New ended live stream enters `pendingStreams`, increments `attempts` every 10 minutes on empty metadata, and moves to `processedVideoIds` after 6 failed attempts (`[GiveUp]`).

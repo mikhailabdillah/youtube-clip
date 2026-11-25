@@ -1,0 +1,26 @@
+# Dependencies & build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Secrets & local config (.env.example IS committed)
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# Runtime user data: poller state, cookies.txt, rendered clips
+data/
+clips/
+*_raw.mp4
+*.part
+
+# OS / editor noise
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Tool logs (the logs/ folder of change notes IS committed)
+npm-debug.log*
+pnpm-debug.log*

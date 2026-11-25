@@ -1,0 +1,46 @@
+FROM node:22-bookworm-slim
+
+# Install system dependencies: ffmpeg, python3, curl, ca-certificates
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg \
+    python3 \
+    curl \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install latest yt-dlp binary directly
+RUN curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp \
+    && chmod a+rx /usr/local/bin/yt-dlp
+
+# JS runtime for yt-dlp's YouTube n/sig challenge solver. Without it formats go missing and
+# downloads can come back audio-only.
+COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
+
+# Enable pnpm
+RUN corepack enable && corepack prepare pnpm@12.23.0 --activate
+
+WORKDIR /app
+
+# Copy dependency manifests
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml* tsconfig.json ./
+
+# Install dependencies
+RUN pnpm install --frozen-lockfile --ignore-scripts
+
+# Copy source and public assets
+COPY src ./src
+COPY public ./public
+
+# Build TypeScript to dist/
+RUN pnpm run build
+
+# Create mount points for clips and data
+RUN mkdir -p /app/clips /app/data
+
+EXPOSE 3000
+
+ENV PORT=3000 \
+    OUTPUT_DIR=/app/clips \
+    STATE_FILE=/app/data/poller-state.json
+
+CMD ["node", "dist/server.js"]
