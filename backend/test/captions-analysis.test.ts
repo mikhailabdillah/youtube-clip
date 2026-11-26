@@ -188,7 +188,7 @@ test("TC-17 (v2.2 TC-09): summaries for every chapter and integer 0-100 scores i
     clips,
     cues,
     context: { categories: ["Education"], tags: ["stocks"], description: "", captionLanguages: ["en"], heatmap: [] },
-    topN: 2,
+    topN: 1,
   });
 
   assert.strictEqual(result.taxonomy.domain, "finance");
@@ -196,9 +196,11 @@ test("TC-17 (v2.2 TC-09): summaries for every chapter and integer 0-100 scores i
   assert.ok(result.chapterSummaries.every((c) => c.summary.length > 0));
   assert.ok(result.clips.every((c) => Number.isInteger(c.clipScore) && c.clipScore! >= 0 && c.clipScore! <= 100));
 
+  // One topic (the on-topic chapter), recommended with every one of its parts.
   const rec = result.recommendedClips;
-  assert.strictEqual(rec.length, 2);
-  assert.deepStrictEqual(rec.map((c) => c.rank), [1, 2]);
+  assert.ok(rec.length >= 2);
+  assert.deepStrictEqual(rec.map((c) => c.partNumber), Array.from({ length: rec[0].totalParts! }, (_, i) => i + 1));
+  assert.deepStrictEqual(rec.map((c) => c.rank), rec.map((_, i) => i + 1));
   assert.ok(rec[0].clipStart < rec[1].clipStart, "recommended clips are in video order");
   assert.ok(rec.every((c) => c.chapterIndex === 1), "the on-topic chapter wins");
   assert.ok(rec.every((c) => c.clipStart >= 0 && c.clipEnd <= 80));
@@ -263,9 +265,11 @@ test("TC-18: Gemini refinement stays inside the parent chapter and drops ungroun
   );
   assert.strictEqual(refined.videoSummary, "pass1 summary");
   assert.strictEqual(refined.chapterSummaries[0].summary, "Explains the stock market and dividend investing.");
-  assert.strictEqual(refined.recommendedClips.length, 1);
-  const [clip] = refined.recommendedClips;
-  assert.deepStrictEqual([clip.clipStart, clip.clipEnd, clip.clipScore, clip.rank], [30, 80, 100, 1]);
+  // Part 2/2 won; Part 1/2 comes along from Pass 1, trimmed to where the refined part now starts.
+  assert.strictEqual(refined.recommendedClips.length, 2);
+  const [part1, clip] = refined.recommendedClips;
+  assert.deepStrictEqual([part1.partNumber, part1.clipStart, part1.clipEnd, part1.rank], [1, 0, 30, 1]);
+  assert.deepStrictEqual([clip.clipStart, clip.clipEnd, clip.clipScore, clip.rank], [30, 80, 100, 2]);
   assert.ok(refined.rejected.includes("9000"));
 });
 
@@ -295,6 +299,21 @@ test("TC-19: recommended clips are every strong candidate, not a fixed TOP_N_CLI
   const ordered = pickRecommended(scored((i) => (i === 15 ? 95 : i === 2 ? 85 : i === 9 ? 75 : 10)), 3);
   assert.deepStrictEqual(ordered.map((c) => c.clipStart), [80, 360, 600]);
   assert.deepStrictEqual(ordered.map((c) => c.rank), [1, 2, 3]);
+
+  // A picked chapter brings all its parts, even weak ones; the cap counts clips, not just topics.
+  const long = buildClipsFromChapters(
+    [
+      { start_time: 0, end_time: 120, title: "Langkah 1" },
+      { start_time: 120, end_time: 200, title: "Langkah 2" },
+      { start_time: 200, end_time: 240, title: "Outro" },
+    ],
+    240,
+    40
+  ).map((c) => ({ ...c, clipScore: c.chapterIndex === 1 && c.partNumber === 1 ? 90 : c.chapterIndex === 2 && c.partNumber === 2 ? 85 : 20 }));
+  const whole = pickRecommended(long, 1);
+  assert.deepStrictEqual(whole.map((c) => [c.chapterIndex, c.partNumber, c.totalParts]), [[1, 1, 3], [1, 2, 3], [1, 3, 3], [2, 1, 2], [2, 2, 2]]);
+  assert.deepStrictEqual(whole.map((c) => c.rank), [1, 2, 3, 4, 5]);
+  assert.strictEqual(pickRecommended(long, 1, { maxCount: 4 }).length, 3, "Langkah 2 would go past the cap");
 });
 
 // "Langkah 2" pattern from a real video: a sentence end that is NOT the end of the thought ("Tapi ..." follows),

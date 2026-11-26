@@ -200,16 +200,17 @@ IDs in parentheses are the v2.2 brief's own TC numbers. v2.2 TC-01 = TC-01 here,
 
 ### TC-17: Whole-Video Summary & 0–100 Score (v2.2 TC-09)
 * **Input:** multi-chapter video with a transcript (`buildPass1Analysis`, or `POST /api/v1/videos/analyze`).
-* **Expected:** a summary for every chapter `1..N`, a domain taxonomy, an integer `clipScore` in `0..100` on every candidate, and `recommendedClips` sorted by `clipStart`, ranked `1..N`, inside chapter bounds.
+* **Expected:** a summary for every chapter `1..N`, a domain taxonomy, an integer `clipScore` in `0..100` on every candidate, and `recommendedClips` sorted by `clipStart`, ranked `1..N`, inside chapter bounds; with `TOP_N_CLIPS = 1` the on-topic chapter is recommended with all of its parts.
 
 ### TC-18: Grounded Gemini Refinement
 * **Input:** a Gemini response that moves a clip past its chapter end, scores it `150`, and writes a summary citing `9000 tickers including NVDA`.
-* **Expected:** the clip is clamped to the chapter end, the score to `100`, and the summary falls back to Pass 1 (`verifyGroundedClaims` flags `9000`). Unknown candidate ids are ignored.
+* **Expected:** the clip is clamped to the chapter end, the score to `100`, and the summary falls back to Pass 1 (`verifyGroundedClaims` flags `9000`). Unknown candidate ids are ignored. The chapter's other part comes from Pass 1, trimmed to the refined clip's start.
 
 ### TC-19: Recommended Clip Count Follows the Video, Not a Fixed 3
 * **Input:** 20 non-overlapping candidates: (a) 12 scoring ≥ 70, (b) 5 scoring ≥ 70, (c) none ≥ 70; `TOP_N_CLIPS = 3`.
 * **Expected:** (a) 10 clips (`MAX_RECOMMENDED_CLIPS`), all ≥ 70; (b) exactly 5; (c) exactly 3 (the `TOP_N_CLIPS` minimum). Neighbouring parts that share one boundary second both count (not an overlap). The picked clips come back in video order, ranked `1..N` that way.
-* **Regression:** before 2026-11-26 every video showed exactly 3 Recommended Clips, whatever its length.
+* **Whole chapters:** chapters `0–120` (3 parts), `120–200` (2 parts), `200–240` (1 part); Langkah 1 Part 1 scores 90, Langkah 2 Part 2 scores 85, the rest 20; `minCount = 1` → all 5 parts of the first two chapters, ranked 1–5 in video order; with `maxCount = 4` only the 3 parts of the first chapter.
+* **Regression:** before 2026-11-26 every video showed exactly 3 Recommended Clips, whatever its length. Until the later 2026-11-26 change a chapter could show `Part 1/2` without `Part 2/2`.
 
 ### TC-20: Clips End Where the Conversation Finishes (Subtitle-Based)
 * **Input:** a 52s chapter at `cutDuration = 24` whose subtitles are: …`Kebebasan berpendapat juga mesti diperjuangkan.` (ends 24s) / `Tapi kita juga punya ini.` / `Apa iya kita mau bilang ini enggak perlu?` / `Perlu diperjuangkan oleh aktivis yang mendorong isu ini.` (ends 36s) / `Nah, kalau kampanyenya jalan, …`

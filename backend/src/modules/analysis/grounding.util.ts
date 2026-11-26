@@ -106,6 +106,9 @@ export function applyRefinement(
     });
   }
 
-  const recommendedClips = refinedClips.length ? pickRecommended(refinedClips, opts.topN) : pass1.recommendedClips;
+  // Gemini returns a subset: the other parts of a picked chapter come from Pass 1.
+  const refinedKeys = new Set(refinedClips.map((c) => `${c.chapterIndex}:${c.partNumber}`));
+  const pool = [...refinedClips, ...pass1.clips.filter((c) => !refinedKeys.has(`${c.chapterIndex}:${c.partNumber}`))];
+  const recommendedClips = refinedClips.length ? pickRecommended(refinedClips, opts.topN, { pool }) : pass1.recommendedClips;
   return { subTopic, videoSummary, chapterSummaries, recommendedClips, rejected };
 }

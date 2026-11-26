@@ -193,7 +193,7 @@ export interface AnalyzeResult extends Omit<DetectionResult, "context"> {
   availableCaptionLanguages: string[];
   videoSummary: string;
   chapterSummaries: { chapterIndex: number; title: string; formattedRange: string; durationSeconds: number; summary: string }[];
-  recommendedClips: ClipCandidate[];   // >= TOP_N_CLIPS, then every clipScore >= 70 up to 10; rank 1..N in video order (clipStart); ends on a finished thought
+  recommendedClips: ClipCandidate[];   // >= TOP_N_CLIPS topics, then every topic scoring >= 70 within 10 clips; every part of a picked chapter; rank 1..N in video order (clipStart); ends on a finished thought
   scoredBy: "manual" | "gemini";
   chaptersBy: "creator" | "gemini" | null; // "gemini": generated because the video had none (§3.10)
   aiCaptions: boolean;                     // Gemini transcribes clips when the video has no subtitles (§3.10)
@@ -307,7 +307,7 @@ Style: Default,<font>,<size>,<primary>,&H000000FF,<outline>,&H80000000,-1,0,0,0,
   * **Chapter parts** are re-split: from the cursor, take the best-quality end in `[0.75 D, 1.5 D]` (nearest to `D` on ties, never leaving less than `0.5 D` before the chapter end), rounded to whole seconds; the next part starts there. When ≤ `1.5 D` remains, the rest of the chapter is the last part. No acceptable end in range → fixed `D` cut. So a 40s setting gives 30–60s parts.
   * **Heatmap / chat peaks** start at the sentence being spoken at `clipStart` (≤ 5s earlier) and end at the best thought end in the same window.
   * Full Chapter mode and videos without subtitles keep the chapter/fixed cuts; their recommended edges are snapped (≤ 2s, whole seconds, inside the chapter) to subtitle pauses as before.
-* **Recommended:** non-overlapping candidates by score (parts sharing one boundary second are not an overlap): always `TOP_N_CLIPS` (default 3), then every other candidate with `clipScore ≥ 70`, up to 10 (`MAX_RECOMMENDED_CLIPS`), then sorted by `clipStart` and re-ranked `1..N` in video order. The analysis asks heatmap/chat detection for up to 10 peaks so those tiers can fill the list too.
+* **Recommended:** topics (a chapter, or one heatmap/chat peak) picked by their best candidate's score, skipping overlaps (parts sharing one boundary second are not an overlap): always `TOP_N_CLIPS` (default 3) topics, then every other topic scoring `≥ 70` while the clip total stays within 10 (`MAX_RECOMMENDED_CLIPS`). A picked chapter brings **all** its parts, low-scoring ones included, so a `Part 1/2` never comes without `Part 2/2`; a neighbour part is trimmed to the winner's edge if snapping/refinement moved the winner into it. After Gemini refinement the parts Gemini did not return come from Pass 1. The result is sorted by `clipStart` and re-ranked `1..N` in video order. The analysis asks heatmap/chat detection for up to 10 peaks so those tiers can fill the list too.
 
 ### 3.9 Gemini Refinement & Grounding (`gemini.service.ts`, `grounding.util.ts`)
 * Runs only when `GEMINI_API_KEY` is set (`GEMINI_MODEL`, default `gemini-3.5-flash-lite`; the old `gemini-flash-latest` alias returns 404 since 2026-11-26). Input: Knowledge Graph (video, chapters with keywords, entities, numbers), Pass 1 summaries, the top 40 candidates with chapter bounds and a 400-char excerpt. Output: JSON (`responseJsonSchema`) with `subTopic`, `videoSummary`, `chapterSummaries[]`, `clips[{id, clipScore, clipStart, clipEnd, reason}]`. 60s timeout.

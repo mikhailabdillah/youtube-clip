@@ -298,28 +298,49 @@ export function snapToPauses(
   return clipEnd - clipStart >= MIN_PART_DURATION_SECONDS ? withRange(clip, clipStart, clipEnd) : clip;
 }
 
-/** Recommended clips: every non-overlapping candidate scoring at least this, up to MAX_RECOMMENDED_CLIPS. */
+/** Recommended clips: every non-overlapping topic scoring at least this, up to MAX_RECOMMENDED_CLIPS clips. */
 export const MIN_RECOMMENDED_SCORE = 70;
 export const MAX_RECOMMENDED_CLIPS = 10;
 
 /**
- * Highest clipScore first, skipping clips that overlap an already-picked one: always `minCount`
- * (TOP_N_CLIPS) when there are enough candidates, then every other one scoring >= minScore, up to
- * maxCount. Re-ranked 1..n. Parts that share a boundary second are not an overlap.
+ * Picks topics (a chapter, or a single heatmap/chat peak) by their best clipScore, skipping ones that
+ * overlap an already-picked clip, and recommends every part of a picked chapter, low-scoring parts
+ * included, so a "Part 1/2" never comes without its "Part 2/2". Always `minCount` (TOP_N_CLIPS) topics
+ * when there are enough, then every other topic scoring >= minScore while the clip total stays within
+ * maxCount. Parts come from `pool` (default: `clips`). Returned in video order, ranked 1..n.
+ * Parts that share a boundary second are not an overlap.
  */
 export function pickRecommended(
   clips: ClipCandidate[],
   minCount: number,
-  maxCount = MAX_RECOMMENDED_CLIPS,
-  minScore = MIN_RECOMMENDED_SCORE
+  { pool = clips, maxCount = MAX_RECOMMENDED_CLIPS, minScore = MIN_RECOMMENDED_SCORE }: { pool?: ClipCandidate[]; maxCount?: number; minScore?: number } = {}
 ): ClipCandidate[] {
   const sorted = [...clips].sort((a, b) => (b.clipScore ?? 0) - (a.clipScore ?? 0) || a.clipStart - b.clipStart);
+  const partsOf = (c: ClipCandidate): ClipCandidate[] => {
+    if (c.chapterIndex === undefined) return [c];
+    const byPart = new Map<number | undefined, ClipCandidate>();
+    for (const p of pool) {
+      if (p.chapterIndex !== c.chapterIndex || p.partNumber === c.partNumber) continue;
+      // The winner may be snapped/refined a few seconds into a neighbour: trim the neighbour to its edge.
+      const start = p.clipStart < c.clipStart ? p.clipStart : Math.max(p.clipStart, c.clipEnd);
+      const end = p.clipStart < c.clipStart ? Math.min(p.clipEnd, c.clipStart) : p.clipEnd;
+      if (end - start >= MIN_PART_DURATION_SECONDS) byPart.set(p.partNumber, start === p.clipStart && end === p.clipEnd ? p : withRange(p, start, end));
+    }
+    byPart.set(c.partNumber, c); // the scored (snapped/refined) version of the part that won
+    return [...byPart.values()];
+  };
   const picked: ClipCandidate[] = [];
+  const chapters = new Set<number>();
+  let topics = 0;
   for (const c of sorted) {
-    if (picked.length >= Math.max(minCount, maxCount)) break;
-    if (picked.length >= minCount && (c.clipScore ?? 0) < minScore) break;
+    if (topics >= minCount && (c.clipScore ?? 0) < minScore) break;
+    if (c.chapterIndex !== undefined && chapters.has(c.chapterIndex)) continue;
     if (picked.some((p) => c.clipStart < p.clipEnd - 1 && p.clipStart < c.clipEnd - 1)) continue;
-    picked.push(c);
+    const parts = partsOf(c);
+    if (topics >= minCount && picked.length + parts.length > maxCount) continue; // a smaller topic may still fit
+    if (c.chapterIndex !== undefined) chapters.add(c.chapterIndex);
+    picked.push(...parts);
+    topics++;
   }
   // Picked by score, shown (and ranked) in video order.
   picked.sort((a, b) => a.clipStart - b.clipStart);
