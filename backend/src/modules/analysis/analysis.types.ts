@@ -1,6 +1,16 @@
 import type { ClipCandidate, DetectionResult } from "../detection/detection.types.js";
 
-export const DOMAINS = ["sports", "games", "finance", "tech", "podcast_talk", "education", "entertainment"] as const;
+export const DOMAINS = [
+  "sports",
+  "games",
+  "music",
+  "finance",
+  "tech",
+  "news",
+  "podcast_talk",
+  "education",
+  "entertainment",
+] as const;
 export type Domain = (typeof DOMAINS)[number];
 
 export interface Taxonomy {
@@ -16,6 +26,12 @@ export interface ChapterSummary {
   durationSeconds: number;
   summary: string;
 }
+
+/**
+ * How a domain recommends clips. "topic": whole chapters, split into parts (talk, lessons, shows).
+ * "moment": one short clip around each peak (goal, clutch, chorus), no chapters or parts.
+ */
+export type RecommendMode = "topic" | "moment";
 
 /** Relative weight of each Pass 1 signal. Signals without data (no transcript / no heat) drop out. */
 export interface ScoreWeights {

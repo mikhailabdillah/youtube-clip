@@ -10,13 +10,13 @@ export interface HeatmapSegment {
   value: number;
 }
 
-export type DetectionSource = "chapters" | "heatmap" | "live_chat";
+export type DetectionSource = "chapters" | "heatmap" | "live_chat" | "moments"; // moments: Gemini-found events (analysis only)
 
 export interface ClipCandidate {
   rank: number;
   source: DetectionSource;
   label?: string; // Display label, e.g. "Intro (Part 1/4)"
-  chapterTitle?: string; // Raw chapter title, or the source name for heatmap/live_chat (used in filenames)
+  chapterTitle?: string; // Raw chapter title, the moment label, or the source name for heatmap/live_chat (used in filenames)
   chapterIndex?: number; // 1-based, chapters only
   partNumber?: number; // 1-based part within the chapter
   totalParts?: number;

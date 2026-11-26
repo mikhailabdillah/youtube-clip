@@ -1,20 +1,22 @@
 import { config } from "../../common/config/config.js";
 import type { CaptionsService } from "../captions/captions.service.js";
-import { buildClipsFromChapters } from "../detection/clip-builder.util.js";
+import { buildClipsFromChapters, findTopHypePeaks } from "../detection/clip-builder.util.js";
 import type { DetectionService } from "../detection/detection.service.js";
 import type { YoutubeDlService } from "../youtube/youtube-dl.service.js";
 import { resolveInput } from "../youtube/youtube-url.util.js";
 import type { AiChapters } from "./ai-chapters.util.js";
-import type { AnalyzeResult } from "./analysis.types.js";
-import { buildPass1Analysis, MAX_RECOMMENDED_CLIPS } from "./analysis.util.js";
+import type { AnalyzeResult, Domain, Taxonomy } from "./analysis.types.js";
+import { buildPass1Analysis, classifyDomain, cueText, DOMAIN_RUBRICS, MAX_RECOMMENDED_CLIPS } from "./analysis.util.js";
 import type { AnalyzeDto } from "./dto/analyze.dto.js";
 import type { GeminiService } from "./gemini.service.js";
 import { applyRefinement, buildKnowledgeGraph, verifyGroundedClaims } from "./grounding.util.js";
+import { buildMomentClips, rewindowPeaks, type Moment } from "./moments.util.js";
 
 /**
- * POST /api/v1/videos/analyze: detect candidates (chapters -> heatmap -> chat), let Gemini write chapters
- * when the video has none, summarize every chapter from the transcript, score every candidate 0-100,
- * then optionally refine with Gemini.
+ * POST /api/v1/videos/analyze: detect candidates (chapters -> heatmap -> chat), pick the domain, then
+ * - "topic" domains: let Gemini write chapters when the video has none, cut them into parts;
+ * - "moment" domains (sports, games, music): one short clip per event Gemini finds, or per heatmap/chat peak;
+ * summarize every chapter from the transcript, score every candidate 0-100, then optionally refine with Gemini.
  */
 export class AnalysisService {
   private static readonly CACHE_TTL_MS = 15 * 60 * 1000;
@@ -22,6 +24,8 @@ export class AnalysisService {
   private readonly cache = new Map<string, { at: number; result: AnalyzeResult }>();
   // Per video, so a cut-duration or domain change does not ask Gemini for chapters again. Failures are not cached.
   private readonly aiChapterCache = new Map<string, { at: number; value: AiChapters }>();
+  private readonly aiDomainCache = new Map<string, { at: number; value: Domain }>();
+  private readonly aiMomentCache = new Map<string, { at: number; value: { summary: string; moments: Moment[] } }>();
 
   constructor(
     private readonly detection: DetectionService,
@@ -55,11 +59,11 @@ export class AnalysisService {
       chaptersBy: detection.source === "chapters" ? "creator" : null,
       aiCaptions: this.gemini.enabled,
     };
-    const wantsAiChapters = detection.source !== "chapters" && this.gemini.enabled && detection.duration > 0;
-    if (!wantsAiChapters && (detection.source === "none" || detection.clips.length === 0)) return empty;
+    const canUseGemini = this.gemini.enabled && detection.duration > 0;
+    if (!canUseGemini && (detection.source === "none" || detection.clips.length === 0)) return empty;
 
     const now = Date.now();
-    for (const cache of [this.cache, this.aiChapterCache]) {
+    for (const cache of [this.cache, this.aiChapterCache, this.aiDomainCache, this.aiMomentCache] as Map<string, { at: number }>[]) {
       for (const [k, entry] of cache) if (now - entry.at >= AnalysisService.CACHE_TTL_MS) cache.delete(k);
     }
     const cacheKey = `${detection.videoId}|${cutDuration}|${domainOverride ?? ""}`;
@@ -70,11 +74,56 @@ export class AnalysisService {
     const videoUrl = `https://www.youtube.com/watch?v=${detection.videoId}`;
     const cues = languages.length ? await this.captions.getCues(videoUrl, languages[0]) : null;
 
-    // FR-7.5: no creator chapters -> Gemini chapters; heat still feeds the scores. Failure keeps the tier result.
+    // Domain first: it decides how clips are cut. User override > Gemini > keyword classifier.
+    const meta = {
+      title: detection.title,
+      categories: context?.categories ?? [],
+      tags: context?.tags ?? [],
+      description: context?.description ?? "",
+      chapterTitles: (detection.chapters ?? []).map((c) => c.title),
+    };
+    const transcript = cueText(cues, 0, Infinity);
+    const taxonomy: Taxonomy = classifyDomain(meta, transcript);
+    if (domainOverride) {
+      Object.assign(taxonomy, { domain: domainOverride, overridden: true });
+    } else if (canUseGemini) {
+      let aiDomain = this.aiDomainCache.get(detection.videoId)?.value ?? null;
+      if (!aiDomain) {
+        aiDomain = await this.gemini.classifyDomain({ ...meta, transcript });
+        if (aiDomain) this.aiDomainCache.set(detection.videoId, { at: now, value: aiDomain });
+      }
+      if (aiDomain) taxonomy.domain = aiDomain;
+    }
+    const rubric = DOMAIN_RUBRICS[taxonomy.domain];
+
     let chapters = detection.chapters;
     let clips = detection.clips;
     let aiChapters: AiChapters | null = null;
-    if (wantsAiChapters) {
+    let aiMoments: { summary: string; moments: Moment[] } | null = null;
+
+    if (rubric.mode === "moment" && rubric.moment) {
+      // Moments: a clip around each event, never chapter parts. Gemini watches for events; else heat peaks.
+      if (canUseGemini) {
+        aiMoments = this.aiMomentCache.get(detection.videoId)?.value ?? null;
+        if (!aiMoments) {
+          aiMoments = await this.gemini.findMoments({ videoUrl, title: detection.title, duration: detection.duration, domain: taxonomy.domain, cues });
+          if (aiMoments) this.aiMomentCache.set(detection.videoId, { at: now, value: aiMoments });
+        }
+      }
+      const peaks =
+        detection.source === "heatmap" || detection.source === "live_chat"
+          ? detection.clips
+          : findTopHypePeaks(context?.heatmap ?? [], detection.duration, "heatmap", { topNClips: MAX_RECOMMENDED_CLIPS });
+      const momentClips = aiMoments
+        ? buildMomentClips(aiMoments.moments, detection.duration, rubric.moment)
+        : rewindowPeaks(peaks, detection.duration, rubric.moment);
+      // No events and no peaks: creator chapters are still better than nothing.
+      if (momentClips.length > 0) {
+        clips = momentClips;
+        Object.assign(empty, { source: clips[0].source, clips, message: undefined });
+      }
+    } else if (detection.source !== "chapters" && canUseGemini) {
+      // FR-7.5: no creator chapters -> Gemini chapters; heat still feeds the scores. Failure keeps the tier result.
       aiChapters = this.aiChapterCache.get(detection.videoId)?.value ?? null;
       if (!aiChapters) {
         aiChapters = await this.gemini.generateChapters({ videoUrl, title: detection.title, duration: detection.duration, cues });
@@ -83,12 +132,10 @@ export class AnalysisService {
       if (aiChapters) {
         chapters = aiChapters.chapters;
         clips = buildClipsFromChapters(chapters, detection.duration, cutDuration);
+        Object.assign(empty, { source: "chapters", chapters, clips, message: undefined, chaptersBy: "gemini" });
       }
     }
     if (clips.length === 0) return empty;
-    if (aiChapters) {
-      Object.assign(empty, { source: "chapters", chapters, clips, message: undefined, chaptersBy: "gemini" });
-    }
 
     const topN = config.topNClips;
 
@@ -99,7 +146,7 @@ export class AnalysisService {
       clips,
       cues,
       context,
-      domainOverride,
+      taxonomy,
       cutDuration,
       topN,
     });
@@ -129,6 +176,13 @@ export class AnalysisService {
           const summary = aiChapters!.summaries[i];
           return summary && (!cues || verifyGroundedClaims(summary, kg).grounded) ? { ...ch, summary } : ch;
         });
+      }
+      if (aiMoments) {
+        // Gemini already watched the video and scored each moment; a text-only second pass adds nothing.
+        result.videoSummary = aiMoments.summary || result.videoSummary;
+        result.scoredBy = "gemini";
+        this.cache.set(cacheKey, { at: now, result });
+        return result;
       }
       const refinement = await this.gemini.refine({
         kg,

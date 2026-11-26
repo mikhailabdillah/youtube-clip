@@ -107,8 +107,10 @@ cropChips.forEach((chip) => {
 const DOMAIN_LABELS = {
   sports: "Sports",
   games: "Games",
+  music: "Music",
   finance: "Finance",
   tech: "Tech",
+  news: "News / Politics",
   podcast_talk: "Podcast / Talk",
   education: "Education",
   entertainment: "Entertainment",
@@ -307,6 +309,9 @@ function renderPreview(data) {
     badgeClass = "badge";
   } else if (data.source === "live_chat") {
     badgeText = "Live Chat Velocity";
+    badgeClass = "badge";
+  } else if (data.source === "moments") {
+    badgeText = "AI Moments (Gemini)";
     badgeClass = "badge";
   }
 
@@ -615,12 +620,12 @@ function renderResults(videoResult) {
     chapters: "Video Chapters",
     heatmap: "Most Replayed Heatmap",
     live_chat: "Live Chat Replay Velocity",
+    moments: "AI Moments (Gemini)",
   };
 
   resultSourceBadge.textContent = sourceLabels[videoResult.source] || videoResult.source;
-  resultClipsCountBadge.textContent = `${videoResult.clips.length} Clip${
-    videoResult.clips.length === 1 ? "" : "s"
-  }`;
+  resultClipsCountBadge.textContent = `${videoResult.clips.length} Clip${videoResult.clips.length === 1 ? "" : "s"
+    }`;
 
   clipsGrid.innerHTML = "";
 
