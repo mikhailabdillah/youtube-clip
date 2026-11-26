@@ -42,14 +42,19 @@ export const config = {
   // Optional Gemini refinement of clip scores/summaries (Pass 2). Empty key = deterministic Pass 1 only.
   geminiApiKey: process.env.GEMINI_API_KEY ?? "",
   // `gemini-flash-latest` started returning 404 (2026-11-26); pinned names keep working until Google retires them.
-  geminiModel: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
-  // Clip captions: Flash Lite kept segments within ~1s of the audio; gemini-3.5-flash drifted 3-5s early.
-  geminiTranscribeModel: process.env.GEMINI_TRANSCRIBE_MODEL || "gemini-3.5-flash-lite",
+  // Comma-separated, primary first: the next model is tried when one is overloaded (503), out of quota (429) or retired (404).
+  geminiModels: modelList(process.env.GEMINI_MODEL || "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.5-flash"),
+  // Clip captions: Flash Lite kept segments within ~1s of the audio; gemini-3.5-flash drifted 3-5s early, so only Lite models here.
+  geminiTranscribeModels: modelList(process.env.GEMINI_TRANSCRIBE_MODEL || "gemini-3.5-flash-lite,gemini-3.1-flash-lite"),
 
   // Optional anti-block settings
   cookiesPath: fromRoot(process.env.YTDLP_COOKIES_PATH ?? "data/cookies.txt"),
   proxyUrl: process.env.YTDLP_PROXY_URL ?? "",
 };
+
+function modelList(value: string): string[] {
+  return value.split(",").map((m) => m.trim()).filter(Boolean);
+}
 
 export function getYtDlpAntiBlockArgs(includeProxy = true): string[] {
   const args: string[] = [

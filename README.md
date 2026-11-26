@@ -96,8 +96,8 @@ pnpm typecheck
 | `POLL_INTERVAL_MINUTES` | `5` | Daemon polling frequency |
 | `TOP_N_CLIPS` | `3` | Number of hype peaks the poller clips, and the minimum number of Recommended Clips (the UI adds every other clip scoring ≥ 70, up to 10) |
 | `GEMINI_API_KEY` | `""` | Optional: enables Gemini refinement of scores and summaries, chapters for videos without any, and captions for videos without subtitles |
-| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model for refinement and chapters |
-| `GEMINI_TRANSCRIBE_MODEL` | `gemini-3.5-flash-lite` | Gemini model that transcribes clips for captions |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.5-flash` | Gemini models for refinement, chapters, domain and moments; comma-separated, primary first, the next is tried on 503/429/404 |
+| `GEMINI_TRANSCRIBE_MODEL` | `gemini-3.5-flash-lite,gemini-3.1-flash-lite` | Gemini models that transcribe clips for captions (same fallback) |
 | `MIN_HYPE_INTENSITY` | `0.70` | Local maxima minimum intensity threshold (0.0 to 1.0) |
 | `MIN_GAP_SECONDS` | `60` | Minimum separation between adjacent hype peaks |
 | `PAD_BEFORE_SECONDS` | `15` | Seconds to include before the hype peak |

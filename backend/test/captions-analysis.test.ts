@@ -624,3 +624,23 @@ test("TC-26: sports/games use moments, never Gemini chapters or parts", async ()
   assert.deepStrictEqual(g.clips.map((c) => [c.clipStart, c.clipEnd]), [[288, 313]]);
   assert.ok(!games.calls.includes("domain"));
 });
+
+test("withModelFallback moves to the next model on 503/404/429 and stops on other errors", async () => {
+  const { withModelFallback } = await import("../src/modules/analysis/gemini.service.js");
+  const fail = (status: number) => Object.assign(new Error(`status ${status}`), { status });
+  const tried: string[] = [];
+  const answer = await withModelFallback(["a", "b", "c", "d"], async (m) => {
+    tried.push(m);
+    if (m === "a") throw fail(503);
+    if (m === "b") throw fail(404);
+    if (m === "c") throw fail(429);
+    return `ok:${m}`;
+  });
+  assert.equal(answer, "ok:d");
+  assert.deepEqual(tried, ["a", "b", "c", "d"]);
+
+  tried.length = 0;
+  await assert.rejects(withModelFallback(["a", "b"], async (m) => (tried.push(m), Promise.reject(fail(400)))), /status 400/);
+  assert.deepEqual(tried, ["a"]);
+  await assert.rejects(withModelFallback(["a", "b"], async () => Promise.reject(fail(503))), /status 503/);
+});
