@@ -28,65 +28,79 @@ export function buildOutputFilename(clip: ClipCandidate, now = new Date()): stri
 export type RenderStage = "queued" | "downloading" | "transcribing" | "encoding";
 
 /**
- * ffmpeg video filter args for a layout. `assFileName` (relative: ffmpeg runs with cwd = clip folder,
+ * ffmpeg args after `-i <raw>` for a layout. `assFileName` (relative: ffmpeg runs with cwd = clip folder,
  * which avoids escaping drive colons/backslashes inside the filter string) burns captions on top of
  * the final frame, so in blur_bg they cover both the blurred background and the foreground.
  *
  * `hook` (seconds from the clip start, needs an audio stream): that range is played first as a preview,
- * then a TV color-bars card with a 1 kHz beep (HOOK_TRANSITION_SECONDS), then the whole clip. The hook is
- * cut from the finished frames, so it carries the same layout and captions. `frame` is the source size
+ * then a TV color-bars card with a 1 kHz beep (HOOK_TRANSITION_SECONDS), then the whole clip. The hook
+ * is read as a second input (`-ss start -t len -i <input>`, the same raw file) with the same layout and
+ * captions: splitting one stream instead made ffmpeg 5.1 queue every frame before the hook in memory
+ * (~4 GB for 23s of 1080x1920 at 60 fps) and the Docker render got killed. `frame` is the source size
  * (the bars must match the output size). The caller maps the audio itself only when there is no hook.
  */
 export function buildVideoFilterArgs(
   cropMode: CropMode,
   assFileName?: string,
-  hook?: { start: number; end: number; frame: { width: number; height: number } }
+  hook?: { start: number; end: number; input: string; frame: { width: number; height: number } }
 ): string[] {
   const captions = assFileName ? `,ass=${assFileName}` : "";
-  if (cropMode === "blur_bg") {
-    // 9:16 mobile canvas: full uncropped video centered with blurred background.
-    // Blur at quarter size then upscale: looks the same, ~4x faster than blurring 1080x1920.
-    const filterComplex =
-      "[0:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,scale=1080:1920[bg];" +
-      "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg];" +
-      `[bg][fg]overlay=(W-w)/2:(H-h)/2${captions}[v]`;
-    return hook ? withHook(filterComplex, hook, "1080x1920") : ["-filter_complex", filterComplex, "-map", "[v]"];
+  if (!hook) {
+    return cropMode === "blur_bg"
+      ? ["-filter_complex", layoutGraph(cropMode, 0, captions, "v"), "-map", "[v]"]
+      : ["-vf", layoutFilter(cropMode) + captions, "-map", "0:v:0"];
   }
-  const vf =
-    cropMode === "pad_black"
-      ? // 9:16 mobile canvas: full uncropped video centered with black bars
-        "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black"
-      : cropMode === "center"
-        ? // 9:16 center crop (zooms and crops sides)
-          "crop=ih*(9/16):ih:(iw-ow)/2:0,scale=1080:1920:flags=lanczos"
-        : // "original": keep source aspect ratio, only force even dimensions for H.264
-          "scale=trunc(iw/2)*2:trunc(ih/2)*2";
-  if (!hook) return ["-vf", vf + captions, "-map", "0:v:0"];
   const even = (n: number) => n - (n % 2);
   const size = cropMode === "original" ? `${even(hook.frame.width)}x${even(hook.frame.height)}` : "1080x1920";
-  return withHook(`[0:v]${vf}${captions}[v]`, hook, size);
+  const d = HOOK_TRANSITION_SECONDS;
+  // One sample rate/layout for all three audio segments, so concat never has to guess.
+  const audioFormat = "aformat=sample_rates=48000:channel_layouts=stereo";
+  // Input 1 starts at `hook.start`: shift it back so the clip-relative captions line up, then reset to 0.
+  const graph = [
+    layoutGraph(cropMode, 1, `,setpts=PTS+${hook.start}/TB${captions},setpts=PTS-STARTPTS,setsar=1`, "hv"),
+    `smptehdbars=size=${size}:rate=30:duration=${d},setsar=1[bars]`,
+    layoutGraph(cropMode, 0, `${captions},setpts=PTS-STARTPTS,setsar=1`, "vm"),
+    `[1:a:0]asetpts=PTS-STARTPTS,${audioFormat}[ha]`,
+    `sine=frequency=1000:sample_rate=48000:duration=${d},${audioFormat}[beep]`,
+    `[0:a:0]asetpts=PTS-STARTPTS,${audioFormat}[am]`,
+    "[hv][ha][bars][beep][vm][am]concat=n=3:v=1:a=1[vo][ao]",
+  ].join(";");
+  return [
+    "-ss", String(hook.start),
+    "-t", String(hook.end - hook.start),
+    "-i", hook.input,
+    "-filter_complex", graph,
+    "-map", "[vo]",
+    "-map", "[ao]",
+  ];
 }
 
 /** Color-bars card between the hook and the clip, like a TV channel switch. */
 export const HOOK_TRANSITION_SECONDS = 0.5;
 
-/** Appends hook -> color bars + beep -> full clip to a graph whose final video label is [v]. */
-function withHook(graph: string, hook: { start: number; end: number }, size: string): string[] {
-  const t = `start=${hook.start}:end=${hook.end}`;
-  const d = HOOK_TRANSITION_SECONDS;
-  // One sample rate/layout for all three audio segments, so concat never has to guess.
-  const audioFormat = "aformat=sample_rates=48000:channel_layouts=stereo";
-  return [
-    "-filter_complex",
-    graph +
-      `;[v]setpts=PTS-STARTPTS,setsar=1,split[vh][vm];[vh]trim=${t},setpts=PTS-STARTPTS[hv]` +
-      `;smptehdbars=size=${size}:rate=30:duration=${d},setsar=1[bars]` +
-      `;[0:a:0]asetpts=PTS-STARTPTS,${audioFormat},asplit[ah][am];[ah]atrim=${t},asetpts=PTS-STARTPTS[ha]` +
-      `;sine=frequency=1000:sample_rate=48000:duration=${d},${audioFormat}[beep]` +
-      ";[hv][ha][bars][beep][vm][am]concat=n=3:v=1:a=1[vo][ao]",
-    "-map", "[vo]",
-    "-map", "[ao]",
-  ];
+/** Single-chain layouts (everything but blur_bg). */
+function layoutFilter(cropMode: CropMode): string {
+  return cropMode === "pad_black"
+    ? // 9:16 mobile canvas: full uncropped video centered with black bars
+      "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black"
+    : cropMode === "center"
+      ? // 9:16 center crop (zooms and crops sides)
+        "crop=ih*(9/16):ih:(iw-ow)/2:0,scale=1080:1920:flags=lanczos"
+      : // "original": keep source aspect ratio, only force even dimensions for H.264
+        "scale=trunc(iw/2)*2:trunc(ih/2)*2";
+}
+
+/** Layout graph from input `i`'s video to `[out]`, with `tail` (captions, timestamps) appended. */
+function layoutGraph(cropMode: CropMode, i: number, tail: string, out: string): string {
+  if (cropMode !== "blur_bg") return `[${i}:v]${layoutFilter(cropMode)}${tail}[${out}]`;
+  const n = i === 0 ? "" : i; // the no-hook graph keeps its original [bg]/[fg] labels
+  // 9:16 mobile canvas: full uncropped video centered with blurred background.
+  // Blur at quarter size then upscale: looks the same, ~4x faster than blurring 1080x1920.
+  return (
+    `[${i}:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,scale=1080:1920[bg${n}];` +
+    `[${i}:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg${n}];` +
+    `[bg${n}][fg${n}]overlay=(W-w)/2:(H-h)/2${tail}[${out}]`
+  );
 }
 
 /**

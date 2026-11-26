@@ -55,7 +55,7 @@ The metadata and segmentation engine (`backend/src/modules/detection/`) must eva
 
 ### FR-3: Configurable Cut Duration & Clip Selection
 * **FR-3.1:** The target cut length per clip is `40s`. The Web UI has no cut-length selector (removed 2026-11-26: the analysis already fits parts to finished thoughts); API callers can still pass `cutDurationSeconds`.
-* **FR-3.2:** Users can select all detected clips (`all`) or a specific subset by rank/index (e.g., `1,3,4`) before starting video rendering.
+* **FR-3.2:** Users can select all detected clips (`all`) or a specific subset by rank/index (e.g., `1,3,4`) before starting video rendering. In the Web UI, Recommended clips and All parts each have a Select all checkbox (Recommended starts all selected); it shows checked, partial or empty to match the boxes below it.
 
 ### FR-4: Bandwidth-Efficient Partial Download & 9:16 Rendering
 * **FR-4.1:** Download only the target `[clipStart, clipEnd]` time windows using `yt-dlp --download-sections` as a stream copy (no extra encode), preferring H.264 over plain HTTPS.

@@ -33,6 +33,7 @@ const renderBtn = document.getElementById("render-btn");
 const selectedClipsCount = document.getElementById("selected-clips-count");
 const totalSegmentsCount = document.getElementById("total-segments-count");
 const masterSelectAll = document.getElementById("master-select-all");
+const recommendedSelectAll = document.getElementById("recommended-select-all");
 const checklistItems = document.getElementById("checklist-items");
 const previewEmptyState = document.getElementById("preview-empty-state");
 const analysisBody = document.getElementById("analysis-body");
@@ -422,17 +423,26 @@ function applyCurrentDurationToPreview() {
     checklistItems.appendChild(buildSegmentItem(clip, `part:${i}`, false));
   });
 
-  masterSelectAll.checked = false;
   updateSelectedClipsCount();
 }
 
-// Select all applies to the "All parts" list only.
-masterSelectAll.addEventListener("change", () => {
-  checklistItems.querySelectorAll(".segment-checkbox").forEach((cb) => {
-    cb.checked = masterSelectAll.checked;
+// Each list has its own Select all; it follows the boxes below it (checked / indeterminate / empty).
+for (const [master, list] of [[masterSelectAll, checklistItems], [recommendedSelectAll, recommendedItems]]) {
+  master.addEventListener("change", () => {
+    list.querySelectorAll(".segment-checkbox").forEach((cb) => {
+      cb.checked = master.checked;
+    });
+    updateSelectedClipsCount();
   });
-  updateSelectedClipsCount();
-});
+}
+
+function syncSelectAll(master, list) {
+  const boxes = [...list.querySelectorAll(".segment-checkbox")];
+  const checked = boxes.filter((cb) => cb.checked).length;
+  master.checked = boxes.length > 0 && checked === boxes.length;
+  master.indeterminate = checked > 0 && checked < boxes.length;
+  master.disabled = boxes.length === 0;
+}
 
 // Recommended clip i and part j are the same moment when chapter + peak match (snapping only nudges edges).
 const momentKey = (c) => `${c.chapterIndex ?? ""}:${c.peakTimestamp}`;
@@ -455,6 +465,8 @@ function getSelectedClips() {
 }
 
 function updateSelectedClipsCount() {
+  syncSelectAll(masterSelectAll, checklistItems);
+  syncSelectAll(recommendedSelectAll, recommendedItems);
   const count = getSelectedClips().length;
   selectedClipsCount.textContent = count;
   renderBtn.disabled = count === 0;

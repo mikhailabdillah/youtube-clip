@@ -700,13 +700,18 @@ test("TC-28: the hook is validated at the render boundary and played before the 
   assert.ok(!("hookStart" in dto.clips[1]) && !("hookEnd" in dto.clips[1]));
 
   const frame = { width: 1281, height: 720 };
-  const args = buildVideoFilterArgs("blur_bg", "clip_1.ass", { start: 17, end: 25, frame });
-  assert.ok(args[1].includes(",ass=clip_1.ass[v];[v]setpts=PTS-STARTPTS,setsar=1,split[vh][vm];[vh]trim=start=17:end=25"));
+  const args = buildVideoFilterArgs("blur_bg", "clip_1.ass", { start: 17, end: 25, input: "raw.mp4", frame });
+  // The hook is a second input of the same file (no split: ffmpeg 5.1 queued every frame before the hook).
+  assert.deepStrictEqual(args.slice(0, 6), ["-ss", "17", "-t", "8", "-i", "raw.mp4"]);
+  const graph = args[7];
+  assert.ok(!graph.includes("split"));
+  assert.ok(graph.includes("[bg1][fg1]overlay=(W-w)/2:(H-h)/2,setpts=PTS+17/TB,ass=clip_1.ass,setpts=PTS-STARTPTS,setsar=1[hv]"), "captions aligned to the clip");
+  assert.ok(graph.includes("[bg][fg]overlay=(W-w)/2:(H-h)/2,ass=clip_1.ass,setpts=PTS-STARTPTS,setsar=1[vm]"));
   // Hook, then 0.5s of color bars with a 1 kHz beep (the TV channel-switch look), then the clip.
-  assert.ok(args[1].includes("smptehdbars=size=1080x1920:rate=30:duration=0.5"));
-  assert.ok(args[1].includes("sine=frequency=1000:sample_rate=48000:duration=0.5"));
-  assert.ok(args[1].endsWith("[hv][ha][bars][beep][vm][am]concat=n=3:v=1:a=1[vo][ao]"));
-  assert.deepStrictEqual(args.slice(2), ["-map", "[vo]", "-map", "[ao]"]);
-  const original = buildVideoFilterArgs("original", undefined, { start: 1, end: 4, frame })[1];
-  assert.ok(original.startsWith("[0:v]scale=trunc(iw/2)*2") && original.includes("smptehdbars=size=1280x720"));
+  assert.ok(graph.includes("smptehdbars=size=1080x1920:rate=30:duration=0.5"));
+  assert.ok(graph.includes("sine=frequency=1000:sample_rate=48000:duration=0.5"));
+  assert.ok(graph.endsWith("[hv][ha][bars][beep][vm][am]concat=n=3:v=1:a=1[vo][ao]"));
+  assert.deepStrictEqual(args.slice(8), ["-map", "[vo]", "-map", "[ao]"]);
+  const original = buildVideoFilterArgs("original", undefined, { start: 1, end: 4, input: "raw.mp4", frame })[7];
+  assert.ok(original.startsWith("[1:v]scale=trunc(iw/2)*2") && original.includes("smptehdbars=size=1280x720"));
 });

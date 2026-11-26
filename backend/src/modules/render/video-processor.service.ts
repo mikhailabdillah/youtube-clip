@@ -157,7 +157,7 @@ export class VideoProcessorService {
       // Hook preview (games): replayed before the clip, then a color-bars transition. Needs audio to concat; a silent slice skips it.
       const hook =
         clip.hookStart !== undefined && clip.hookEnd !== undefined && (await this.hasAudio(rawPath))
-          ? { start: clip.hookStart - clip.clipStart, end: clip.hookEnd - clip.clipStart, frame }
+          ? { start: clip.hookStart - clip.clipStart, end: clip.hookEnd - clip.clipStart, input: rawPath, frame }
           : undefined;
       const ffmpegArgs = ["-y", "-hide_banner", "-loglevel", "error", "-i", rawPath, ...buildVideoFilterArgs(cropMode, assFileName, hook)];
       if (!hook) ffmpegArgs.push("-map", "0:a:0?");
