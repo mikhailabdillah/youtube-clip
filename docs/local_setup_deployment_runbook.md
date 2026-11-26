@@ -75,8 +75,8 @@ youtube-clipper/
    # Optional Gemini: refines summaries/scores (Pass 2), writes chapters for videos without any,
    # and transcribes clips for captions when a video has no subtitles. Empty = deterministic Pass 1 only.
    GEMINI_API_KEY=
-   GEMINI_MODEL=gemini-3.5-flash-lite
-   GEMINI_TRANSCRIBE_MODEL=gemini-3.5-flash-lite   # keep a Lite model: larger Flash models drifted seconds off the audio
+   GEMINI_MODEL=gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.5-flash   # primary first; next one on 503/429/404
+   GEMINI_TRANSCRIBE_MODEL=gemini-3.5-flash-lite,gemini-3.1-flash-lite         # keep Lite models: larger Flash models drifted seconds off the audio
 
    # Optional Anti-Block Settings (usually unnecessary on a local residential IP)
    YTDLP_COOKIES_PATH=./data/cookies.txt

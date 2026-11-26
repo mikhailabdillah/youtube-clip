@@ -1,4 +1,4 @@
-import { GoogleGenAI, MediaResolution, type Part } from "@google/genai";
+import { GoogleGenAI, MediaResolution, type GenerateContentParameters, type GenerateContentResponse, type Part } from "@google/genai";
 import { config } from "../../common/config/config.js";
 import { formatSeconds } from "../../common/utils/time.util.js";
 import { sanitizeTranscribedCues } from "../captions/caption-builder.util.js";
@@ -104,12 +104,37 @@ const TRANSCRIPT_SCHEMA = {
 /** Inline request limit is 20 MB; 32 kbps AAC stays under this for clips up to ~1 hour. */
 const MAX_INLINE_AUDIO_BYTES = 15 * 1024 * 1024;
 
+/** Statuses where another model may still answer: retired (404), out of quota (429), overloaded or down (5xx). */
+const FALLBACK_STATUSES = new Set([404, 429, 500, 502, 503, 504]);
+
+/** Calls `call` with each model in order until one answers; other errors (bad request, timeout) stop at once. */
+export async function withModelFallback<T>(models: string[], call: (model: string) => Promise<T>): Promise<T> {
+  for (const [i, model] of models.entries()) {
+    try {
+      return await call(model);
+    } catch (err) {
+      const status = (err as { status?: number }).status ?? 0;
+      if (i === models.length - 1 || !FALLBACK_STATUSES.has(status)) throw err;
+      console.warn(`[gemini] ${model} failed (${status}), trying ${models[i + 1]}.`);
+    }
+  }
+  throw new Error("No Gemini model configured (GEMINI_MODEL is empty).");
+}
+
 /** Pass 2 (FR-3.2): optional Gemini refinement. Disabled without GEMINI_API_KEY; any failure keeps Pass 1. */
 export class GeminiService {
   private readonly ai = config.geminiApiKey ? new GoogleGenAI({ apiKey: config.geminiApiKey }) : null;
 
   get enabled(): boolean {
     return this.ai !== null;
+  }
+
+  private generate(models: string[], params: Omit<GenerateContentParameters, "model">): Promise<GenerateContentResponse> {
+    // One quick SDK retry on the same model (it only retries when retryOptions is set), then the next model.
+    const httpOptions = { retryOptions: { attempts: 2 }, ...params.config?.httpOptions };
+    return withModelFallback(models, (model) =>
+      this.ai!.models.generateContent({ ...params, model, config: { ...params.config, httpOptions } }),
+    );
   }
 
   async refine(input: {
@@ -154,8 +179,7 @@ export class GeminiService {
     ].join("\n");
 
     try {
-      const response = await this.ai.models.generateContent({
-        model: config.geminiModel,
+      const response = await this.generate(config.geminiModels, {
         contents: JSON.stringify({
           knowledgeGraph: { ...graph, numbers: graph.numbers.slice(0, 100) },
           videoSummary: input.videoSummary,
@@ -209,8 +233,7 @@ export class GeminiService {
         ];
 
     try {
-      const response = await this.ai.models.generateContent({
-        model: config.geminiModel,
+      const response = await this.generate(config.geminiModels, {
         contents,
         config: {
           systemInstruction,
@@ -252,8 +275,7 @@ export class GeminiService {
       "Pick what the video is mainly about, not a topic mentioned in passing.",
     ].join("\n");
     try {
-      const response = await this.ai.models.generateContent({
-        model: config.geminiModel,
+      const response = await this.generate(config.geminiModels, {
         contents: JSON.stringify({
           title: input.title,
           categories: input.categories,
@@ -305,8 +327,7 @@ export class GeminiService {
     // Events last seconds: watch at 1 fps on shorter videos, 0.25 fps on long streams (~2 or ~1 hour budget).
     const fps = input.duration <= 1800 ? 1 : 0.25;
     try {
-      const response = await this.ai.models.generateContent({
-        model: config.geminiModel,
+      const response = await this.generate(config.geminiModels, {
         contents: [
           { fileData: { fileUri: input.videoUrl, mimeType: "video/*" }, videoMetadata: { fps } },
           { text: header + transcript },
@@ -350,8 +371,7 @@ export class GeminiService {
       "Skip music and silence. No speaker labels and no sound descriptions.",
     ].join("\n");
     try {
-      const response = await this.ai.models.generateContent({
-        model: config.geminiTranscribeModel,
+      const response = await this.generate(config.geminiTranscribeModels, {
         contents: [
           { inlineData: { data: audio.toString("base64"), mimeType: "audio/aac" } },
           { text: `The clip is ${Math.round(clipDuration)} seconds long.` },
