@@ -1,3 +1,4 @@
+import type { AnalysisModule } from "../analysis/analysis.module.js";
 import type { CaptionsModule } from "../captions/captions.module.js";
 import type { DetectionModule } from "../detection/detection.module.js";
 import type { JobsModule } from "../jobs/jobs.module.js";
@@ -17,14 +18,16 @@ export class RenderModule {
     detection: DetectionModule,
     youtube: YoutubeModule,
     jobs: JobsModule,
-    captions: CaptionsModule
+    captions: CaptionsModule,
+    analysis: AnalysisModule
   ) {
     this.renderService = new RenderService(
       this.videoProcessorService,
       library.libraryService,
       detection.detectionService,
       youtube.youtubeDlService,
-      captions.captionsService
+      captions.captionsService,
+      analysis.geminiService
     );
     this.controller = new RenderController(this.renderService, jobs.jobsService);
   }

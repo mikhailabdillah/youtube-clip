@@ -72,9 +72,11 @@ youtube-clipper/
    PAD_AFTER_SECONDS=25
    CROP_MODE=blur_bg   # blur_bg | pad_black | center | original (daemon default)
 
-   # Optional: Gemini refinement of summaries/scores (Pass 2). Empty = deterministic Pass 1 only.
+   # Optional Gemini: refines summaries/scores (Pass 2), writes chapters for videos without any,
+   # and transcribes clips for captions when a video has no subtitles. Empty = deterministic Pass 1 only.
    GEMINI_API_KEY=
-   GEMINI_MODEL=gemini-flash-latest
+   GEMINI_MODEL=gemini-3.5-flash-lite
+   GEMINI_TRANSCRIBE_MODEL=gemini-3.5-flash-lite   # keep a Lite model: larger Flash models drifted seconds off the audio
 
    # Optional Anti-Block Settings (usually unnecessary on a local residential IP)
    YTDLP_COOKIES_PATH=./data/cookies.txt
@@ -89,7 +91,9 @@ youtube-clipper/
   pnpm dev
   ```
 
-  If port 3000 is taken (e.g. by the Docker container), run the backend elsewhere: `PORT=3001 BACKEND_URL=http://localhost:3001 pnpm dev`.
+  If port 3000 is taken (e.g. by the Docker container), run the backend elsewhere: `PORT=3001 BACKEND_URL=http://localhost:3001 pnpm dev`. The backend refuses to start on a busy port (`❌ Port 3000 is already in use ...`, exit code 1). Watch for that line: Vite keeps running, and its proxy would otherwise talk to whatever already holds :3000, such as an older Docker image with the old API.
+
+* **Stopping:** Ctrl+C (or `docker stop`, SIGTERM) shuts down gracefully. The server stops accepting connections, kills running `yt-dlp`/`ffmpeg` children (their clip's partial files are removed), gives in-flight requests 5s, then closes open progress streams. Exit takes at most 10s. Press Ctrl+C twice to force it.
 
 * **Production-style local run** (one process on `http://localhost:3000` serving the API and the built UI):
 

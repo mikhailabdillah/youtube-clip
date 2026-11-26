@@ -1,7 +1,18 @@
 import assert from "node:assert";
 import test from "node:test";
 import { parseAnalyzeDto } from "../src/modules/analysis/dto/analyze.dto.js";
-import { buildPass1Analysis, classifyDomain, scoreCandidate } from "../src/modules/analysis/analysis.util.js";
+import { parseTimestamp, sanitizeAiChapters, transcriptForPrompt } from "../src/modules/analysis/ai-chapters.util.js";
+import { AnalysisService } from "../src/modules/analysis/analysis.service.js";
+import { RenderService } from "../src/modules/render/render.service.js";
+import {
+  buildPass1Analysis,
+  classifyDomain,
+  extractKeywords,
+  MAX_RECOMMENDED_CLIPS,
+  pickRecommended,
+  scoreCandidate,
+} from "../src/modules/analysis/analysis.util.js";
+import { buildSentences, splitAtThoughts } from "../src/modules/analysis/conversation.util.js";
 import { applyRefinement, buildKnowledgeGraph, verifyGroundedClaims } from "../src/modules/analysis/grounding.util.js";
 import {
   buildClipAssFile,
@@ -9,6 +20,7 @@ import {
   hexToAssColor,
   listCaptionLanguages,
   parseVtt,
+  sanitizeTranscribedCues,
   sliceCuesForClip,
 } from "../src/modules/captions/caption-builder.util.js";
 import { DEFAULT_CAPTION_STYLE } from "../src/modules/captions/captions.types.js";
@@ -255,4 +267,246 @@ test("TC-18: Gemini refinement stays inside the parent chapter and drops ungroun
   const [clip] = refined.recommendedClips;
   assert.deepStrictEqual([clip.clipStart, clip.clipEnd, clip.clipScore, clip.rank], [30, 80, 100, 1]);
   assert.ok(refined.rejected.includes("9000"));
+});
+
+test("TC-19: recommended clips are every strong candidate, not a fixed TOP_N_CLIPS", () => {
+  const parts = buildClipsFromChapters(
+    Array.from({ length: 20 }, (_, i) => ({ start_time: i * 40, end_time: i * 40 + 40, title: `Chapter ${i}` })),
+    800,
+    40
+  );
+  const scored = (score: (i: number) => number) => parts.map((c, i) => ({ ...c, clipScore: score(i) }));
+
+  // 12 strong + 8 weak candidates: all strong ones up to the cap, not just 3.
+  const many = pickRecommended(scored((i) => (i < 12 ? 90 - i : 40)), 3);
+  assert.strictEqual(many.length, MAX_RECOMMENDED_CLIPS);
+  assert.ok(many.every((c) => c.clipScore! >= 70));
+  // 5 strong: exactly those 5.
+  assert.strictEqual(pickRecommended(scored((i) => (i < 5 ? 80 : 30)), 3).length, 5);
+  // Nothing strong: still the TOP_N_CLIPS minimum.
+  assert.strictEqual(pickRecommended(scored(() => 20), 3).length, 3);
+  // Neighbouring parts that share a boundary second are not an overlap.
+  const adjacent = [
+    { ...parts[0], clipStart: 0, clipEnd: 41, clipScore: 90 },
+    { ...parts[1], clipStart: 40, clipEnd: 80, clipScore: 90 },
+  ];
+  assert.strictEqual(pickRecommended(adjacent, 1).length, 2);
+});
+
+// "Langkah 2" pattern from a real video: a sentence end that is NOT the end of the thought ("Tapi ..." follows),
+// a question that waits for its answer, and "Nah," opening the next point. Each cue is one 4s sentence.
+const talk = [
+  "Tapi ada hal kedua yang mesti dilakuin.",
+  "Kita mesti menjalankan kampanye untuk mengingatkan publik.",
+  "Undang-undang ini percuma karena enggak punya gigi.",
+  "Kampanye itu harus dilakukan dan gua ngerti.",
+  "Ada banyak banget yang mesti diperjuangkan.",
+  "Kebebasan berpendapat juga mesti diperjuangkan.", // ends at 24s
+  "Tapi kita juga punya ini.", // continues -> never cut before it
+  "Apa iya kita mau bilang ini enggak perlu?", // question -> never cut after it
+  "Perlu diperjuangkan oleh aktivis yang mendorong isu ini.", // ends at 36s
+  "Nah, kalau kampanyenya jalan, semoga kita dapat undang-undang yang bagus.",
+  "Bukan yang sekedar dijadikan alat dagangan.",
+  "Itu harapan kita bersama.",
+  "Sampai ketemu di video berikutnya.",
+].map((text, i) => ({ start: i * 4, end: i * 4 + 4, text }));
+
+test("TC-20: clip parts end where the speaker finishes the thought, read from the subtitles", () => {
+  const sentences = buildSentences(talk);
+  assert.strictEqual(sentences.length, talk.length);
+
+  // Target 24s: the fixed cut would stop at 24s, right before "Tapi kita juga punya ini."
+  const parts = splitAtThoughts(sentences, 0, 52, 24);
+  assert.deepStrictEqual(parts[0], [0, 36], "ends after the answer, before 'Nah,' starts the next point");
+  assert.ok(!parts.some(([, end]) => end === 24 || end === 32), "never before 'Tapi' or after an open question");
+  assert.deepStrictEqual(parts.at(-1)![1], 52);
+
+  // Mid-cue sentence ends count too: "... isu ini. Nah, kalau" splits inside the cue.
+  const [s1, s2] = buildSentences([{ start: 0, end: 6, text: "mendorong isu ini. Nah, kalau" }]);
+  assert.deepStrictEqual([s1.text, s2.text, s1.end], ["mendorong isu ini.", "Nah, kalau", 3.6]); // 3 of 5 words into a 6s cue
+
+  // End to end: Pass 1 re-cuts the fixed 24s chapter parts at the finished thought.
+  const chapter = [{ start_time: 0, end_time: 52, title: "Langkah 2: kampanye publik" }];
+  const result = buildPass1Analysis({
+    title: "Kampanye",
+    duration: 52,
+    chapters: chapter,
+    clips: buildClipsFromChapters(chapter, 52, 24),
+    cues: talk,
+    cutDuration: 24,
+    topN: 1,
+  });
+  assert.deepStrictEqual([result.clips[0].clipStart, result.clips[0].clipEnd], [0, 36]);
+});
+
+test("TC-21: topic reasons skip filler words and internal scoring labels", () => {
+  // "adalah", "bersama", "dijawab": filler or said once; "kampanye" is the real topic.
+  const text = "Ini adalah pertanyaan yang mesti dijawab oleh kita bersama. Kampanye publik. Kampanye ini penting. Kita bersama.";
+  const keywords = extractKeywords(text, 5, 2);
+  assert.deepStrictEqual(keywords, ["kampanye"]);
+
+  const chapter = [{ start_time: 0, end_time: 52, title: "Langkah 2: kampanye publik" }];
+  const result = buildPass1Analysis({
+    title: "Kampanye",
+    duration: 52,
+    chapters: chapter,
+    clips: buildClipsFromChapters(chapter, 52, 24),
+    cues: talk,
+    cutDuration: 24,
+    topN: 2,
+  });
+  for (const clip of result.clips) {
+    assert.doesNotMatch(clip.reason!, /Clean sentence finish|Dense speech|adalah|bersama/);
+  }
+  assert.match(result.clips[0].reason!, /Topic: .*kampanye/);
+});
+
+test("TC-22: Gemini chapters are sanitized: valid times only, sorted, >= 30s apart, first at 0, contiguous", () => {
+  assert.strictEqual(parseTimestamp("1:02:03"), 3723);
+  assert.strictEqual(parseTimestamp("02:03"), 123);
+  assert.strictEqual(parseTimestamp("12:3x"), null);
+  assert.strictEqual(parseTimestamp(-4), null);
+
+  const ai = sanitizeAiChapters(
+    [
+      { start: "00:05:00", title: "Second topic", summary: "Talks about B." },
+      { start: "00:00:07", title: "Intro", summary: "Opens the show." },
+      { start: "00:05:20", title: "Too close", summary: "x" }, // < 30s after 5:00
+      { start: "nonsense", title: "Bad time", summary: "x" },
+      { start: "00:09:50", title: "Too late", summary: "x" }, // inside the last 30s
+      { start: "00:07:00", title: "  Third\n topic\u0007 ", summary: "Talks about C." },
+      { start: "00:08:00", title: "", summary: "untitled" },
+    ],
+    600
+  );
+  assert.deepStrictEqual(ai, {
+    chapters: [
+      { start_time: 0, end_time: 300, title: "Intro" },
+      { start_time: 300, end_time: 420, title: "Second topic" },
+      { start_time: 420, end_time: 600, title: "Third topic" },
+    ],
+    summaries: ["Opens the show.", "Talks about B.", "Talks about C."],
+  });
+  assert.strictEqual(sanitizeAiChapters("not a list", 600), null);
+  assert.strictEqual(sanitizeAiChapters([{ start: "0:00", title: "A", summary: "" }], 0), null);
+
+  const prompt = transcriptForPrompt([
+    { start: 0, end: 2, text: "hello there" },
+    { start: 5, end: 7, text: "general\nkenobi" },
+    { start: 16, end: 18, text: "next block" },
+  ]);
+  assert.strictEqual(prompt, "[00:00:00] hello there general kenobi\n[00:00:16] next block");
+});
+
+/** Detection with no creator chapters (heatmap tier), Gemini faked. */
+function fakeAnalysis(aiChapters: unknown) {
+  const detection = {
+    videoId: "abcdefghijk",
+    title: "Stream",
+    duration: 600,
+    source: "heatmap",
+    clips: [
+      { rank: 1, source: "heatmap", chapterTitle: "heatmap", peakTimestamp: 300, rawStart: 300, rawEnd: 600,
+        clipStart: 285, clipEnd: 325, duration: 40, formattedRange: "00:04:45 - 00:05:25", hypeScore: 0.9 },
+    ],
+    context: { categories: [], tags: [], description: "", captionLanguages: [], heatmap: [] },
+  };
+  const calls: string[] = [];
+  const gemini = {
+    enabled: true,
+    generateChapters: async () => (calls.push("chapters"), aiChapters),
+    refine: async () => null,
+  };
+  const service = new AnalysisService(
+    { detectHypeClips: async () => detection } as any,
+    {} as any,
+    { getCues: async () => null } as any,
+    gemini as any
+  );
+  return { service, calls };
+}
+
+test("TC-22: a video without chapters gets Gemini chapters; Gemini failing keeps the heatmap result", async () => {
+  const ai = sanitizeAiChapters(
+    [
+      { start: "0:00", title: "Intro", summary: "Opens the show." },
+      { start: "5:00", title: "Main topic", summary: "The main discussion." },
+    ],
+    600
+  );
+  const { service, calls } = fakeAnalysis(ai);
+  const result = await service.analyze({ url: "https://www.youtube.com/watch?v=abcdefghijk", cutDuration: 40, domainOverride: null });
+  assert.strictEqual(result.source, "chapters");
+  assert.strictEqual(result.chaptersBy, "gemini");
+  assert.strictEqual(result.message, undefined);
+  assert.deepStrictEqual(result.chapterSummaries.map((c) => c.summary), ["Opens the show.", "The main discussion."]);
+  assert.ok(result.clips.length >= 2 && result.clips.every((c) => c.source === "chapters" && c.chapterIndex));
+  // A different cut duration re-splits the same chapters without asking Gemini again.
+  await service.analyze({ url: "https://www.youtube.com/watch?v=abcdefghijk", cutDuration: "full", domainOverride: null });
+  assert.deepStrictEqual(calls, ["chapters"]);
+
+  const failed = await fakeAnalysis(null).service.analyze({
+    url: "https://www.youtube.com/watch?v=abcdefghijk",
+    cutDuration: 40,
+    domainOverride: null,
+  });
+  assert.strictEqual(failed.source, "heatmap");
+  assert.strictEqual(failed.chaptersBy, null);
+  assert.strictEqual(failed.clips[0].source, "heatmap");
+});
+
+test("TC-23: Gemini transcription cues are clamped to the clip, sorted, de-overlapped and single-line", () => {
+  assert.deepStrictEqual(
+    sanitizeTranscribedCues(
+      [
+        { start: 3, end: 5.5, text: "second\ncue" },
+        { start: -1, end: 3.2, text: "first" },
+        { start: 5, end: 5.1, text: "micro after overlap fix" },
+        { start: 8, end: 12, text: "runs past the end" },
+        { start: "x", end: 2, text: "bad time" },
+        { start: 6, end: 7, text: "   " },
+      ],
+      10
+    ),
+    [
+      { start: 0, end: 3.2, text: "first" },
+      { start: 3.2, end: 5.5, text: "second cue" },
+      { start: 8, end: 10, text: "runs past the end" },
+    ]
+  );
+  assert.deepStrictEqual(sanitizeTranscribedCues({ cues: [] }, 10), []);
+
+  // Sentence segments are split into <= 7-word cues; time is shared by character count.
+  const split = sanitizeTranscribedCues([{ start: 1, end: 8, text: "aa bb cc dd ee ff gg hh ii jj kk ll mm nn" }], 10);
+  assert.deepStrictEqual(split, [
+    { start: 1, end: 4.5, text: "aa bb cc dd ee ff gg" },
+    { start: 4.5, end: 8, text: "hh ii jj kk ll mm nn" },
+  ]);
+});
+
+test("TC-23: no subtitle track + Gemini -> each clip is transcribed; a failed transcription only logs", async () => {
+  const seen: Array<unknown> = [];
+  const messages: string[] = [];
+  const render = new RenderService(
+    {
+      hasLibass: async () => true,
+      downloadAndCropClip: async (_u: string, _v: string, clip: any, _c: any, _s: any, captions: any) => {
+        seen.push(captions.cues, await captions.transcribe(Buffer.from("aac"), clip.duration));
+        return "/tmp/clip_1_x_part-1_20261126000000.mp4";
+      },
+    } as any,
+    { saveRenderResult: async () => {} } as any,
+    {} as any,
+    {} as any,
+    { getCues: async () => null } as any,
+    { enabled: true, transcribeAudio: async () => null } as any
+  );
+  const clip = { rank: 1, source: "chapters", label: "Intro", peakTimestamp: 5, rawStart: 0, rawEnd: 10,
+    clipStart: 0, clipEnd: 10, duration: 10, formattedRange: "00:00:00 - 00:00:10", hypeScore: 1 } as any;
+  await render.renderSelectedClips("abcdefghijk", "Video", [clip], "blur_bg", (e) => messages.push(e.message), {
+    ...DEFAULT_CAPTION_STYLE,
+  });
+  assert.deepStrictEqual(seen, [null, null]);
+  assert.ok(messages.some((m) => /Gemini will transcribe each clip/.test(m)));
+  assert.ok(messages.some((m) => /could not transcribe this clip/.test(m)));
 });

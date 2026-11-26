@@ -1,4 +1,4 @@
-import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { config, getYtDlpAntiBlockArgs, type CropMode } from "../../common/config/config.js";
 import { execFileAsync } from "../../common/utils/exec.util.js";
@@ -8,10 +8,14 @@ import type { CaptionCue, CaptionStyleOptions } from "../captions/captions.types
 import type { ClipCandidate } from "../detection/detection.types.js";
 import { buildOutputFilename, buildVideoFilterArgs, toFriendlyError, type RenderStage } from "./video-processor.util.js";
 
-/** Captions to burn into a clip: the video's full cue list (sliced per clip here) and the style. */
+/**
+ * Captions to burn into a clip: the video's full cue list (sliced per clip here) and the style.
+ * `cues: null` + `transcribe`: the video has no subtitles, so each clip's audio is transcribed (Gemini).
+ */
 export interface ClipCaptions {
-  cues: CaptionCue[];
+  cues: CaptionCue[] | null;
   style: CaptionStyleOptions;
+  transcribe?: (audio: Buffer, clipDuration: number) => Promise<CaptionCue[] | null>;
 }
 
 /** Slice download (yt-dlp) + encode (ffmpeg). One instance per process so the render cap is global. */
@@ -91,6 +95,7 @@ export class VideoProcessorService {
     const finalPath = join(videoOutDir, finalFilename);
     const rawPath = join(videoOutDir, finalFilename.replace(/\.mp4$/, "_raw.mp4"));
     const assPath = join(videoOutDir, finalFilename.replace(/\.mp4$/, ".ass"));
+    const audioPath = join(videoOutDir, finalFilename.replace(/\.mp4$/, "_audio.aac"));
 
     try {
       // 1. Download ONLY the target time window (stream copy, no re-encode: the mp4 edit list keeps
@@ -129,7 +134,11 @@ export class VideoProcessorService {
 
       // 2. Captions: slice + rebase this clip's cues into a sibling .ass file (removed in `finally`).
       let assFileName: string | undefined;
-      const clipCues = captions ? sliceCuesForClip(captions.cues, clip.clipStart, clip.clipEnd) : [];
+      let clipCues = captions?.cues ? sliceCuesForClip(captions.cues, clip.clipStart, clip.clipEnd) : [];
+      if (captions && !captions.cues && captions.transcribe) {
+        onStage?.("transcribing");
+        clipCues = (await this.transcribeClip(rawPath, audioPath, clip.duration, captions.transcribe)) ?? [];
+      }
       if (captions && clipCues.length > 0) {
         // `original` keeps the source frame: match its aspect so libass does not stretch the text.
         const playRes =
@@ -167,6 +176,28 @@ export class VideoProcessorService {
     } finally {
       await unlink(rawPath).catch(() => {});
       await unlink(assPath).catch(() => {});
+      await unlink(audioPath).catch(() => {});
+    }
+  }
+
+  /** Mono 16 kHz 32 kbps AAC of the downloaded slice (~4 KB/s), handed to `transcribe`. Never throws. */
+  private async transcribeClip(
+    rawPath: string,
+    audioPath: string,
+    clipDuration: number,
+    transcribe: NonNullable<ClipCaptions["transcribe"]>
+  ): Promise<CaptionCue[] | null> {
+    try {
+      await execFileAsync("ffmpeg", [
+        "-y", "-hide_banner", "-loglevel", "error",
+        "-i", rawPath,
+        "-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-b:a", "32k", "-f", "adts",
+        audioPath,
+      ]);
+      return await transcribe(await readFile(audioPath), clipDuration);
+    } catch (err) {
+      console.warn("[render] Could not extract clip audio for transcription:", (err as Error).message);
+      return null;
     }
   }
 }

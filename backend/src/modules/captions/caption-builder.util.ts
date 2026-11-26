@@ -163,3 +163,42 @@ export function listCaptionLanguages(
 export function defaultCaptionStyleFor(captionLanguages?: string[]): CaptionStyleOptions {
   return { ...DEFAULT_CAPTION_STYLE, language: captionLanguages?.[0] ?? DEFAULT_CAPTION_STYLE.language };
 }
+
+/** Burned-in caption cues from transcription hold at most this many words. */
+export const MAX_WORDS_PER_CUE = 7;
+
+/**
+ * Gemini transcription segments (untrusted, seconds from the clip start) -> caption cues: valid numbers
+ * only, clamped to the clip, single-line text, sorted, no overlaps, no micro-cues. Segments longer than
+ * MAX_WORDS_PER_CUE are split evenly, with time shared by character count. Gemini times sentences
+ * better than short phrases (asked for 1-8 words it drifted 3-5s early), so splitting happens here.
+ */
+export function sanitizeTranscribedCues(raw: unknown, clipDuration: number): CaptionCue[] {
+  if (!Array.isArray(raw)) return [];
+  const segments = raw
+    .map((c: any) => ({
+      start: Math.max(0, Number(c?.start)),
+      end: Math.min(clipDuration, Number(c?.end)),
+      text: String(c?.text ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 1000),
+    }))
+    .filter((c) => Number.isFinite(c.start) && Number.isFinite(c.end) && c.text !== "")
+    .sort((a, b) => a.start - b.start);
+
+  const out: CaptionCue[] = [];
+  for (const seg of segments) {
+    const start = Math.max(seg.start, out.at(-1)?.end ?? 0);
+    if (seg.end - start < MIN_CUE_SECONDS) continue;
+    const words = seg.text.split(" ");
+    const chunks = Math.ceil(words.length / MAX_WORDS_PER_CUE);
+    const size = Math.ceil(words.length / chunks);
+    const texts = Array.from({ length: chunks }, (_, i) => words.slice(i * size, (i + 1) * size).join(" "));
+    const perChar = (seg.end - start) / texts.reduce((n, t) => n + t.length, 0);
+    let t = start;
+    for (const text of texts) {
+      const end = t + text.length * perChar;
+      out.push({ start: Math.round(t * 100) / 100, end: Math.round(end * 100) / 100, text });
+      t = end;
+    }
+  }
+  return out;
+}

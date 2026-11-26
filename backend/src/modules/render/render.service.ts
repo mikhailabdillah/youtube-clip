@@ -3,6 +3,7 @@ import { config, type CropMode } from "../../common/config/config.js";
 import { defaultCaptionStyleFor } from "../captions/caption-builder.util.js";
 import type { CaptionsService } from "../captions/captions.service.js";
 import type { CaptionStyleOptions } from "../captions/captions.types.js";
+import type { GeminiService } from "../analysis/gemini.service.js";
 import type { DetectionService } from "../detection/detection.service.js";
 import type { ClipCandidate, DetectionOptions, DetectionSource } from "../detection/detection.types.js";
 import type { ProgressCallback } from "../jobs/jobs.types.js";
@@ -24,27 +25,41 @@ export class RenderService {
     private readonly library: LibraryService,
     private readonly detection: DetectionService,
     private readonly youtubeDl: YoutubeDlService,
-    private readonly captionsService: CaptionsService
+    private readonly captionsService: CaptionsService,
+    private readonly gemini: GeminiService
   ) {}
 
-  /** Loads the caption track once per batch. No track or no libass -> null + a log line, never a failure. */
+  /**
+   * Loads the caption track once per batch. No track -> Gemini transcribes each clip (when configured).
+   * No track and no Gemini, or no libass -> undefined + a job-log line, never a failure.
+   */
   private async loadCaptions(
     videoUrl: string,
     style: CaptionStyleOptions,
-    onProgress?: ProgressCallback
+    log: (message: string) => void
   ): Promise<ClipCaptions | undefined> {
     if (!style.enabled) return undefined;
     const skip = (reason: string) => {
       console.warn(`[render] ${reason}`);
-      onProgress?.({ stage: "rendering", message: reason, progressPercent: 10 });
+      log(reason);
       return undefined;
     };
     if (!(await this.videoProcessor.hasLibass())) {
       return skip("Captions skipped: this ffmpeg build has no libass (ass filter). Rendering without captions.");
     }
     const cues = await this.captionsService.getCues(videoUrl, style.language);
-    if (!cues) return skip(`No "${style.language}" subtitles for this video. Rendering without captions.`);
-    return { cues, style };
+    if (cues) return { cues, style };
+    if (!this.gemini.enabled) return skip(`No "${style.language}" subtitles for this video. Rendering without captions.`);
+    log(`No "${style.language}" subtitles for this video: Gemini will transcribe each clip.`);
+    return {
+      cues: null,
+      style,
+      transcribe: async (audio, clipDuration) => {
+        const result = await this.gemini.transcribeAudio(audio, clipDuration);
+        if (!result) log("Gemini could not transcribe this clip. Rendering it without captions.");
+        return result;
+      },
+    };
   }
 
   /** Renders the selected candidates into MP4s. */
@@ -67,7 +82,9 @@ export class RenderService {
       details: { title, clipsCount: clipsToRender.length, source },
     });
 
-    const captions = await this.loadCaptions(videoUrl, captionStyle, onProgress);
+    let lastPercent = 10; // Caption log lines keep the bar where the current clip has it.
+    const log = (message: string) => onProgress?.({ stage: "rendering", message, progressPercent: lastPercent });
+    const captions = await this.loadCaptions(videoUrl, captionStyle, log);
     const renderedClips: VideoClipMeta[] = [];
     const failures: string[] = [];
 
@@ -80,18 +97,21 @@ export class RenderService {
       const stageText = {
         queued: { at: 0, text: "waiting for a free render slot" },
         downloading: { at: 0, text: `downloading ${clip.formattedRange} (about as long as the clip itself)` },
+        transcribing: { at: 0.6, text: "transcribing audio with Gemini for captions" },
         encoding: { at: 0.7, text: "encoding video" },
       } as const;
 
       let outputPath: string;
       try {
-        outputPath = await this.videoProcessor.downloadAndCropClip(videoUrl, videoId, clip, cropModeOverride, (stage) =>
+        outputPath = await this.videoProcessor.downloadAndCropClip(videoUrl, videoId, clip, cropModeOverride, (stage) => {
+          lastPercent = pct(stageText[stage].at);
           onProgress?.({
             stage: "rendering",
             message: `${name}: ${stageText[stage].text}...`,
-            progressPercent: pct(stageText[stage].at),
+            progressPercent: lastPercent,
             details: { currentRank: clip.rank, total: n, renderStage: stage },
-          }),
+          });
+        },
           captions
         );
       } catch (err) {

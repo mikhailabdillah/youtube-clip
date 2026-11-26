@@ -43,7 +43,7 @@ System deps: `yt-dlp` (keep updated), `deno` (yt-dlp JS challenge solver), `ffmp
   - `jobs`: in-memory jobs + SSE (`/api/jobs/:id[/stream]`)
   - `render`: `VideoProcessorService` (yt-dlp slice + captions + ffmpeg, max 2 concurrent), `RenderService`, `/api/v1/clips/render`, `/api/process`
   - `captions`: `CaptionsService` (`.vtt` download, 15m cache), `caption-builder.util.ts` (VTT clean-up, rebasing, `.ass`, hex → ASS colors)
-  - `analysis`: `/api/v1/videos/analyze`; `analysis.util.ts` (summaries, taxonomy, 0–100 scoring), `grounding.util.ts` (Knowledge Graph, `verifyGroundedClaims`, Gemini clamping), `GeminiService` (optional)
+  - `analysis`: `/api/v1/videos/analyze`; `analysis.util.ts` (summaries, taxonomy, 0–100 scoring), `grounding.util.ts` (Knowledge Graph, `verifyGroundedClaims`, Gemini clamping), `ai-chapters.util.ts` (Gemini chapters for videos without any), `GeminiService` (optional: refinement, chapters, clip transcription)
   - `poller`: `PollerService` + `PollerStateRepository`
 
 ## NestJS-style conventions (backend)
@@ -60,7 +60,7 @@ System deps: `yt-dlp` (keep updated), `deno` (yt-dlp JS challenge solver), `ffmp
 - **Clip logic lives on the server only.** The frontend displays the candidates, scores and recommendations `/api/v1/videos/analyze` returns; do not re-implement splitting or scoring in `frontend/src/main.js`.
 - **API contract:** `/api/v1/videos/analyze` returns `200` with `source: "none"` and `message` on analysis failures (the UI shows `message`); keep that when touching the analysis module.
 - **Captions never fail a render.** No subtitle track or no libass means a clean uncaptioned clip plus a job-log line. `captionStyle.fontFamily` and `language` are allowlisted in the DTO (they reach the `.ass` file and yt-dlp's regex `--sub-langs`).
-- **Gemini output is untrusted.** Everything goes through `applyRefinement()`: clamp to the parent chapter, clamp scores, drop ungrounded text. Gemini stays optional; Pass 1 must work alone.
+- **Gemini output is untrusted.** Refinement goes through `applyRefinement()` (clamp to the parent chapter, clamp scores, drop ungrounded text), generated chapters through `sanitizeAiChapters()`, transcribed captions through `sanitizeTranscribedCues()`. Gemini stays optional; Pass 1 and the heatmap/chat tiers must work alone, and a Gemini failure never fails an analysis or render.
 - Filenames follow `clip_{N}_{chapter}_part-{N}_{YYYYMMDDHHmmss}.mp4`.
 - The interactive CLI (`npm run clip` in the v2.2 brief) was removed on purpose on 2026-11-25; don't re-add it unless asked.
 - The user-facing empty message is exactly `The videos doesnt have metadata yet` (spec'd text, keep the typo).

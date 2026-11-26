@@ -62,14 +62,31 @@ export function calculateCutBounds(
 export const MIN_PART_DURATION_SECONDS = 3;
 
 /**
- * Subdivides each chapter's [start_time, end_time] span into sequential parts of cutDuration
- * (Part 1..M). The last part keeps the remaining seconds; a remainder shorter than
- * MIN_PART_DURATION_SECONDS is merged into the previous part instead of becoming a micro-clip.
+ * Fixed split: sequential parts of D seconds. The last part keeps the remaining seconds; a remainder
+ * shorter than MIN_PART_DURATION_SECONDS is merged into the previous part instead of becoming a micro-clip.
+ */
+export function splitFixed(chStart: number, chEnd: number, D: number): Array<[number, number]> {
+  const parts: Array<[number, number]> = [];
+  for (let cursor = chStart; cursor < chEnd; cursor += D) {
+    const partEnd = Math.min(chEnd, cursor + D);
+    if (partEnd - cursor < MIN_PART_DURATION_SECONDS && parts.length > 0) {
+      parts[parts.length - 1][1] = partEnd;
+    } else {
+      parts.push([cursor, partEnd]);
+    }
+  }
+  return parts;
+}
+
+/**
+ * Subdivides each chapter's [start_time, end_time] span into sequential parts (Part 1..M) of about
+ * cutDuration. `split` decides the part edges (the analysis passes a transcript-aware one).
  */
 export function buildClipsFromChapters(
   chapters: ChapterSegment[],
   videoDuration: number,
-  cutDuration: CutDurationSetting = 40
+  cutDuration: CutDurationSetting = 40,
+  split: (chStart: number, chEnd: number, D: number) => Array<[number, number]> = splitFixed
 ): ClipCandidate[] {
   const clips: ClipCandidate[] = [];
   let globalRank = 1;
@@ -82,15 +99,7 @@ export function buildClipsFromChapters(
     const title = ch.title && ch.title.trim() ? ch.title.trim() : "Untitled Chapter";
     const D = cutDuration === "full" ? chEnd - chStart : cutDuration > 0 ? cutDuration : 40;
 
-    const parts: Array<[number, number]> = [];
-    for (let cursor = chStart; cursor < chEnd; cursor += D) {
-      const partEnd = Math.min(chEnd, cursor + D);
-      if (partEnd - cursor < MIN_PART_DURATION_SECONDS && parts.length > 0) {
-        parts[parts.length - 1][1] = partEnd;
-      } else {
-        parts.push([cursor, partEnd]);
-      }
-    }
+    const parts = split(chStart, chEnd, D);
 
     parts.forEach(([clipStart, clipEnd], p) => {
       clips.push({

@@ -22,8 +22,8 @@ export class AppModule {
   readonly library = new LibraryModule();
   readonly jobs = new JobsModule();
   readonly captions = new CaptionsModule();
-  readonly render = new RenderModule(this.library, this.detection, this.youtube, this.jobs, this.captions);
   readonly analysis = new AnalysisModule(this.detection, this.youtube, this.captions);
+  readonly render = new RenderModule(this.library, this.detection, this.youtube, this.jobs, this.captions, this.analysis);
 
   createHttpApp(): Express {
     const app = express();

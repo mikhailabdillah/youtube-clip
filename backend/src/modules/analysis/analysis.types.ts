@@ -34,6 +34,8 @@ export interface AnalyzeResult extends Omit<DetectionResult, "context"> {
   chapterSummaries: ChapterSummary[];
   recommendedClips: ClipCandidate[]; // Top N by clipScore, rank 1..N
   scoredBy: "manual" | "gemini";
+  chaptersBy: "creator" | "gemini" | null; // "gemini" = generated because the video had none (FR-7.5)
+  aiCaptions: boolean; // Gemini transcribes clips whose video has no subtitles (FR-6.5)
 }
 
 /** Structured output requested from Gemini (Pass 2). Everything is re-validated before use. */

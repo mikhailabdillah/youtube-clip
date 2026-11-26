@@ -203,7 +203,8 @@ customColorInput.addEventListener("input", () => selectColor(customColorInput.va
 updateCaptionPreview();
 
 // Languages come from the analyzed video, best first (creator subtitles, then the original auto track).
-function populateCaptionLanguages(languages) {
+// No track: Gemini transcribes each clip when the server has a key (aiCaptions), else no captions.
+function populateCaptionLanguages(languages, aiCaptions) {
   captionLanguageSelect.innerHTML = "";
   for (const lang of languages) {
     const opt = document.createElement("option");
@@ -216,7 +217,9 @@ function populateCaptionLanguages(languages) {
     captionLanguageSelect.value = captionStyle.language;
     captionNote.hidden = true;
   } else {
-    captionNote.textContent = "This video has no subtitles yet. Clips will render without captions.";
+    captionNote.textContent = aiCaptions
+      ? "This video has no subtitles yet. Gemini will transcribe each clip for its captions."
+      : "This video has no subtitles yet. Clips will render without captions.";
     captionNote.hidden = false;
   }
 }
@@ -325,7 +328,7 @@ function renderPreview(data) {
   let badgeClass = "badge secondary";
 
   if (data.source === "chapters") {
-    badgeText = "Video Chapters";
+    badgeText = data.chaptersBy === "gemini" ? "AI Chapters (Gemini)" : "Video Chapters";
     badgeClass = "badge";
     fullChapterChip.disabled = false;
   } else if (data.source === "heatmap") {
@@ -393,7 +396,7 @@ function renderPreview(data) {
     chapterSummariesList.appendChild(li);
   }
 
-  populateCaptionLanguages(data.availableCaptionLanguages || []);
+  populateCaptionLanguages(data.availableCaptionLanguages || [], data.aiCaptions);
   allPartsTitle.textContent = data.source === "chapters" ? "All chapter parts" : "All candidates";
   totalSegmentsCount.textContent = data.clips.length;
   applyCurrentDurationToPreview();

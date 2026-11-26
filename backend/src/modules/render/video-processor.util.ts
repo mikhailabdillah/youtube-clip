@@ -25,7 +25,7 @@ export function buildOutputFilename(clip: ClipCandidate, now = new Date()): stri
   return `clip_${clip.rank}_${chapterSlug}_part-${clip.partNumber ?? 1}_${formatNumericDateTime(now)}.mp4`;
 }
 
-export type RenderStage = "queued" | "downloading" | "encoding";
+export type RenderStage = "queued" | "downloading" | "transcribing" | "encoding";
 
 /**
  * ffmpeg video filter args for a layout. `assFileName` (relative: ffmpeg runs with cwd = clip folder,
