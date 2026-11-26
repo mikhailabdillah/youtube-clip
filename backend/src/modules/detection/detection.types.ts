@@ -28,6 +28,8 @@ export interface ClipCandidate {
   duration: number;
   formattedRange: string;
   hypeScore: number; // 1.0 for chapters; 0.0 - 1.0 for heatmap/live_chat
+  hookStart?: number; // Optional 2-15s preview inside [clipStart, clipEnd], played again at the start (games)
+  hookEnd?: number;
   clipScore?: number; // 0-100 integer, set by the analysis module
   reason?: string; // Why it scored that way, e.g. "Topic: saham, gaji • Clean sentence finish"
 }

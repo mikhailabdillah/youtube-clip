@@ -84,6 +84,24 @@ export function findThoughtEnd(sentences: Sentence[], from: number, target: numb
   return best;
 }
 
+/** Silence kept after the last word so the cut never clips it. */
+export const END_TAIL_SECONDS = 0.3;
+
+/**
+ * Whole-second cut just after speech ends at `end`: ceil(end + 0.3), i.e. 0.3-1.3s of tail, but never
+ * past the start of the next sentence/cue (`nextStart`) beyond the unavoidable rounding up, nor `hardEnd`.
+ */
+export function cutAfter(end: number, nextStart: number | undefined, hardEnd: number): number {
+  const withTail = Math.ceil(end + END_TAIL_SECONDS);
+  const cut = nextStart !== undefined && nextStart < withTail ? Math.max(Math.ceil(end), Math.floor(nextStart)) : withTail;
+  return Math.min(hardEnd, cut);
+}
+
+/** cutAfter for a sentence end from findThoughtEnd. */
+export function cutAfterSentence(sentences: Sentence[], end: number, hardEnd: number): number {
+  return cutAfter(end, sentences.find((s) => s.start >= end)?.start, hardEnd);
+}
+
 /** Splits [chStart, chEnd] into parts of about `target` seconds that each end on a finished thought. */
 export function splitAtThoughts(sentences: Sentence[], chStart: number, chEnd: number, target: number): Array<[number, number]> {
   const parts: Array<[number, number]> = [];
@@ -91,7 +109,7 @@ export function splitAtThoughts(sentences: Sentence[], chStart: number, chEnd: n
   while (chEnd - cursor > target * 1.5) {
     const end = findThoughtEnd(sentences, cursor, target, chEnd);
     // No clean ending in range (e.g. one long unpunctuated run): fall back to the fixed cut.
-    const cut = end === undefined ? cursor + target : Math.round(end);
+    const cut = end === undefined ? cursor + target : cutAfterSentence(sentences, end, chEnd);
     parts.push([cursor, cut]);
     cursor = cut;
   }

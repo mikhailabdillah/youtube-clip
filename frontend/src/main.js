@@ -87,6 +87,12 @@ function formatSeconds(totalSec) {
   return [hrs, mins, secs].map((v) => String(v).padStart(2, "0")).join(":");
 }
 
+// Hook: a few seconds of the clip replayed at its start as a preview (games).
+function hookPill(clip) {
+  if (typeof clip.hookStart !== "number" || typeof clip.hookEnd !== "number") return "";
+  return `<span class="calculated-cut-pill" title="Played first as a preview, then the full clip">Hook: ${formatSeconds(clip.hookStart)} (${clip.hookEnd - clip.hookStart}s)</span>`;
+}
+
 // Chapter titles and video titles come from YouTube: escape before putting them in innerHTML.
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (ch) => (
@@ -393,6 +399,7 @@ function buildSegmentItem(candidate, key, checked) {
         <span>${rawRangeText}</span>
         <span>•</span>
         <span class="calculated-cut-pill">Cut: ${escapeHtml(candidate.formattedRange)} (${candidate.duration}s)</span>
+        ${hookPill(candidate)}
       </div>
       ${candidate.reason ? `<div class="segment-reason">${escapeHtml(candidate.reason)}</div>` : ""}
     </div>
@@ -654,6 +661,7 @@ function renderResults(videoResult) {
         </div>
         <div class="clip-timing">
           <span>${clip.formattedRange}</span> • <span>${clip.duration}s</span>
+          ${hookPill(clip)}
         </div>
         <a href="${escapeHtml(clip.url)}" download="${escapeHtml(clip.fileName)}" class="clip-download-btn">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

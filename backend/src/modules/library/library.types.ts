@@ -10,6 +10,8 @@ export interface VideoClipMeta {
   duration: number;
   formattedRange: string;
   source: DetectionSource;
+  hookStart?: number; // Played first as a preview; the file is (hookEnd - hookStart) longer than `duration`
+  hookEnd?: number;
   fileName: string;
   url: string;
 }

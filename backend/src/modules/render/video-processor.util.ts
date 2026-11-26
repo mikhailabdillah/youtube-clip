@@ -31,8 +31,12 @@ export type RenderStage = "queued" | "downloading" | "transcribing" | "encoding"
  * ffmpeg video filter args for a layout. `assFileName` (relative: ffmpeg runs with cwd = clip folder,
  * which avoids escaping drive colons/backslashes inside the filter string) burns captions on top of
  * the final frame, so in blur_bg they cover both the blurred background and the foreground.
+ *
+ * `hook` (seconds from the clip start, needs an audio stream): that range is played first as a preview,
+ * then the whole clip. It is cut from the finished frames, so it carries the same layout and captions.
+ * The caller maps the audio itself only when there is no hook.
  */
-export function buildVideoFilterArgs(cropMode: CropMode, assFileName?: string): string[] {
+export function buildVideoFilterArgs(cropMode: CropMode, assFileName?: string, hook?: { start: number; end: number }): string[] {
   const captions = assFileName ? `,ass=${assFileName}` : "";
   if (cropMode === "blur_bg") {
     // 9:16 mobile canvas: full uncropped video centered with blurred background.
@@ -41,7 +45,7 @@ export function buildVideoFilterArgs(cropMode: CropMode, assFileName?: string): 
       "[0:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,scale=1080:1920[bg];" +
       "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg];" +
       `[bg][fg]overlay=(W-w)/2:(H-h)/2${captions}[v]`;
-    return ["-filter_complex", filterComplex, "-map", "[v]"];
+    return hook ? withHook(filterComplex, hook) : ["-filter_complex", filterComplex, "-map", "[v]"];
   }
   const vf =
     cropMode === "pad_black"
@@ -52,7 +56,21 @@ export function buildVideoFilterArgs(cropMode: CropMode, assFileName?: string): 
           "crop=ih*(9/16):ih:(iw-ow)/2:0,scale=1080:1920:flags=lanczos"
         : // "original": keep source aspect ratio, only force even dimensions for H.264
           "scale=trunc(iw/2)*2:trunc(ih/2)*2";
-  return ["-vf", vf + captions, "-map", "0:v:0"];
+  return hook ? withHook(`[0:v]${vf}${captions}[v]`, hook) : ["-vf", vf + captions, "-map", "0:v:0"];
+}
+
+/** Appends hook + full clip concatenation to a graph whose final video label is [v]. */
+function withHook(graph: string, hook: { start: number; end: number }): string[] {
+  const t = `start=${hook.start}:end=${hook.end}`;
+  return [
+    "-filter_complex",
+    graph +
+      `;[v]setpts=PTS-STARTPTS,split[vh][vm];[vh]trim=${t},setpts=PTS-STARTPTS[hv]` +
+      `;[0:a:0]asetpts=PTS-STARTPTS,asplit[ah][am];[ah]atrim=${t},asetpts=PTS-STARTPTS[ha]` +
+      ";[hv][ha][vm][am]concat=n=2:v=1:a=1[vo][ao]",
+    "-map", "[vo]",
+    "-map", "[ao]",
+  ];
 }
 
 /**

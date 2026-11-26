@@ -244,3 +244,16 @@ IDs in parentheses are the v2.2 brief's own TC numbers. v2.2 TC-01 = TC-01 here,
 * **Input:** heatmap-tier video (peak at 300s), Gemini faked: (a) domain sports + two moments; (b) domain sports, moments fail; (c) override `games`.
 * **Expected:** (a) `source: "moments"`, Gemini summary, `scoredBy: "gemini"`, clips `105–140` and `285–320` ranked in time order, no chapter or refinement call; (b) the heatmap peak re-cut to `285–320`, no chapters; (c) `288–313`, no domain call.
 * **Live check (2026-11-26):** `KreUik6uD50` (Persija vs Persib extended highlights, 16 min) → Auto · Sports; Gemini: 3 goals (41', 81', 90+4') plus saves, each 35s; with Gemini overloaded (503) the 2 heatmap peaks, both goals. `GCWkjdE8TQw` (10 min Valorant) → Auto · games, 8 "ACE" moments of 25s.
+
+### TC-27: Game Moments Run ~1 Minute, End on a Finished Thought, Carry a Hook
+* **Input:** a moment at 100s with subtitles whose clean thought end lies 30–60s later; a Gemini moment with a 6s hook; a 40s "hook"; the sports window.
+* **Expected:** default window `80–140`; with subtitles the end moves to a thought end 30–60s after the event (≥ 50s total) and the hook defaults to `97–105`; Gemini's hook `102–108` is kept; the 40s hook is dropped; sports gets no hook.
+
+### TC-28: Hook Validated at the Render Boundary and Played First
+* **Input:** hooks outside the clip, non-numeric (`"1;rm"`, `"[v]x"`) and 40s long; `buildVideoFilterArgs` with a hook.
+* **Expected:** hooks clamped into the clip and rounded out to whole seconds, or removed; the filter graph trims `start=17:end=25` from the finished `[v]`/`[0:a:0]` and concatenates hook + clip into `[vo][ao]`.
+* **Live check (2026-11-26):** `9jFxIQ7AWcA` (Valorant funny moments, 15 min, English subs) → Auto · games, 9 moments of 52–74s (30s for the last, at the video end) with 4–7s Gemini hooks. Rendered "Clutch Ace" (53s + 6s hook) = 59.0s MP4; output frame at 1s vs 27s (hook start + 1s inside the clip) PSNR 44.9 dB, vs the clip's own 1s frame 15.9 dB.
+
+### TC-20a: Cut Tail
+* **Input:** `cutAfter(end, nextStart, hardEnd)`.
+* **Expected:** `(10.2, 12)` → 11; `(10.8, 12.5)` → 12; `(10.8, 11.4)` → 11; `(10.2, 10.2)` → 11 (back-to-back speech); `(59.9, –, 60)` → 60.

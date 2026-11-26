@@ -78,6 +78,8 @@ const MOMENTS_SCHEMA = {
           label: { type: "string" },
           description: { type: "string" },
           score: { type: "integer", minimum: 0, maximum: 100 },
+          hookStart: { type: "string" },
+          hookEnd: { type: "string" },
         },
         required: ["time", "label", "description", "score"],
       },
@@ -319,6 +321,7 @@ export class GeminiService {
       `List up to ${MAX_AI_MOMENTS} moments, best first. "time" is HH:MM:SS within 0..${formatSeconds(input.duration)}: the second the event itself happens (the ball crossing the line, the kill, the first word of the chorus), not the build-up or the replay. A replay of an earlier moment is not a new moment.`,
       "label: 2-6 words naming the event in the language spoken in the video, e.g. \"Gol Marselino 23'\", \"Great save\", \"1v4 clutch\". description: one short English sentence.",
       "score 0-100: how strong it is as a standalone short (a goal or a clutch ace ~90, a near miss ~60, routine play ~20).",
+      "hookStart/hookEnd (HH:MM:SS, 3-10 seconds, within 30 seconds of time): the funniest or most exciting bit of the moment on its own (the punchline, the kill, the scream). It is replayed at the very start of the short as a preview, so it must make sense without context.",
       "summary: one or two short English sentences on what happens in the video.",
       "Use only what is shown or said in the video. Never invent names, scores, dates or statistics.",
     ].join("\n");

@@ -49,6 +49,11 @@ export class VideoProcessorService {
     return this.libass;
   }
 
+  private async hasAudio(filePath: string): Promise<boolean> {
+    const { stdout } = await execFileAsync("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "csv=p=0", filePath]);
+    return stdout.trim() !== "";
+  }
+
   /** Frame size of the first video stream, or null when the file has no video (audio-only slice). */
   private async probeVideoSize(filePath: string): Promise<{ width: number; height: number } | null> {
     const { stdout } = await execFileAsync("ffprobe", [
@@ -149,10 +154,15 @@ export class VideoProcessorService {
 
       // 3. Render MP4 via ffmpeg
       onStage?.("encoding");
-      const ffmpegArgs = ["-y", "-hide_banner", "-loglevel", "error", "-i", rawPath, ...buildVideoFilterArgs(cropMode, assFileName)];
+      // Hook preview (games): replayed before the clip. Needs audio to concat; a silent slice skips it.
+      const hook =
+        clip.hookStart !== undefined && clip.hookEnd !== undefined && (await this.hasAudio(rawPath))
+          ? { start: clip.hookStart - clip.clipStart, end: clip.hookEnd - clip.clipStart }
+          : undefined;
+      const ffmpegArgs = ["-y", "-hide_banner", "-loglevel", "error", "-i", rawPath, ...buildVideoFilterArgs(cropMode, assFileName, hook)];
+      if (!hook) ffmpegArgs.push("-map", "0:a:0?");
 
       ffmpegArgs.push(
-        "-map", "0:a:0?",
         "-c:v", "libx264",
         "-preset", "veryfast", // vs "fast": ~2x faster, visually equivalent at CRF 22 for short clips
         "-crf", "22",

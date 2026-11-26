@@ -13,8 +13,9 @@ import {
   pickRecommended,
   scoreCandidate,
 } from "../src/modules/analysis/analysis.util.js";
-import { buildMomentClips, sanitizeAiMoments } from "../src/modules/analysis/moments.util.js";
-import { buildSentences, splitAtThoughts } from "../src/modules/analysis/conversation.util.js";
+import { buildMomentClips, fitMoment, sanitizeAiMoments, validHook } from "../src/modules/analysis/moments.util.js";
+import { parseRenderDto } from "../src/modules/render/dto/render.dto.js";
+import { buildSentences, cutAfter, splitAtThoughts } from "../src/modules/analysis/conversation.util.js";
 import { applyRefinement, buildKnowledgeGraph, verifyGroundedClaims } from "../src/modules/analysis/grounding.util.js";
 import {
   buildClipAssFile,
@@ -350,6 +351,13 @@ test("TC-20: clip parts end where the speaker finishes the thought, read from th
   const [s1, s2] = buildSentences([{ start: 0, end: 6, text: "mendorong isu ini. Nah, kalau" }]);
   assert.deepStrictEqual([s1.text, s2.text, s1.end], ["mendorong isu ini.", "Nah, kalau", 3.6]); // 3 of 5 words into a 6s cue
 
+  // The cut keeps 0.3-1s of silence after the last word, but never runs into the next sentence.
+  assert.strictEqual(cutAfter(10.2, 12, 60), 11);
+  assert.strictEqual(cutAfter(10.8, 12.5, 60), 12);
+  assert.strictEqual(cutAfter(10.8, 11.4, 60), 11);
+  assert.strictEqual(cutAfter(10.2, 10.2, 60), 11, "back-to-back speech: only the unavoidable rounding up");
+  assert.strictEqual(cutAfter(59.9, undefined, 60), 60);
+
   // End to end: Pass 1 re-cuts the fixed 24s chapter parts at the finished thought.
   const chapter = [{ start_time: 0, end_time: 52, title: "Langkah 2: kampanye publik" }];
   const result = buildPass1Analysis({
@@ -621,7 +629,8 @@ test("TC-26: sports/games use moments, never Gemini chapters or parts", async ()
   const games = fakeAnalysis(null, { domain: "sports", moments: null });
   const g = await games.service.analyze({ url, cutDuration: 40, domainOverride: "games" });
   assert.strictEqual(g.taxonomy?.domain, "games");
-  assert.deepStrictEqual(g.clips.map((c) => [c.clipStart, c.clipEnd]), [[288, 313]]);
+  // Games: ~1 minute (20s before, 40s after without a transcript) and a hook around the peak.
+  assert.deepStrictEqual(g.clips.map((c) => [c.clipStart, c.clipEnd, c.hookStart, c.hookEnd]), [[280, 340, 297, 305]]);
   assert.ok(!games.calls.includes("domain"));
 });
 
@@ -643,4 +652,56 @@ test("withModelFallback moves to the next model on 503/404/429 and stops on othe
   await assert.rejects(withModelFallback(["a", "b"], async (m) => (tried.push(m), Promise.reject(fail(400)))), /status 400/);
   assert.deepEqual(tried, ["a"]);
   await assert.rejects(withModelFallback(["a", "b"], async () => Promise.reject(fail(503))), /status 503/);
+});
+
+test("TC-27: game moments run ~1 minute, end when the talk is done, and carry a hook", () => {
+  // Event at 100s. Speech: a sentence every 5s; the one ending at 145s is followed by "tapi" (not finished),
+  // the one ending at 150s is followed by a 2s pause and "Nah" (a new point): the clip should end there.
+  const texts: Record<number, string> = { 140: "Gila banget tadi itu.", 145: "Tapi gue belum selesai ngomong,", 150: "Oke itu dia clutch nya." };
+  const cues = Array.from({ length: 30 }, (_, i) => {
+    const start = 70 + i * 5;
+    const text = texts[start] ?? (start === 145 ? "" : `Kalimat nomor ${i} di sini.`);
+    return { start, end: start + (start === 150 ? 3 : 4.5), text };
+  }).filter((c) => c.text);
+  cues.push({ start: 155, end: 158, text: "Nah sekarang ronde berikutnya." });
+  const sentences = buildSentences(cues.sort((a, b) => a.start - b.start));
+  const peak = buildMomentClips([{ time: 100, label: "Clutch", description: "", score: 90 }], 600, DOMAIN_RUBRICS.games.moment!)[0];
+  assert.deepStrictEqual([peak.clipStart, peak.clipEnd], [80, 140]);
+
+  const fitted = fitMoment(peak, sentences, DOMAIN_RUBRICS.games.moment!, 600);
+  assert.ok(fitted.clipEnd >= 130 && fitted.clipEnd <= 160, `ends 30-60s after the event, got ${fitted.clipEnd}`);
+  assert.ok(fitted.clipEnd - fitted.clipStart >= 50, "about a minute");
+  assert.deepStrictEqual([fitted.hookStart, fitted.hookEnd], [97, 105], "default hook around the peak");
+
+  // Gemini's hook is kept (inside the clip); no transcript keeps the plain window.
+  const withHook = sanitizeAiMoments([{ time: "00:01:40", label: "Lucu", description: "", score: 80, hookStart: "00:01:42", hookEnd: "00:01:48" }], 600)!;
+  assert.deepStrictEqual([withHook[0].hookStart, withHook[0].hookEnd], [102, 108]);
+  const plain = fitMoment(buildMomentClips(withHook, 600, DOMAIN_RUBRICS.games.moment!)[0], [], DOMAIN_RUBRICS.games.moment!, 600);
+  assert.deepStrictEqual([plain.clipStart, plain.clipEnd, plain.hookStart, plain.hookEnd], [80, 140, 102, 108]);
+  // A 40s "hook" is not a hook.
+  assert.strictEqual(sanitizeAiMoments([{ time: "100", label: "x", description: "", score: 1, hookStart: "90", hookEnd: "130" }], 600)![0].hookStart, undefined);
+  // Sports has no hook and keeps its fixed window.
+  const goal = fitMoment(peak, sentences, DOMAIN_RUBRICS.sports.moment!, 600);
+  assert.strictEqual(goal.hookStart, undefined);
+});
+
+test("TC-28: the hook is validated at the render boundary and played before the clip", () => {
+  assert.deepStrictEqual(validHook({ clipStart: 80, clipEnd: 140, hookStart: 78.4, hookEnd: 84.2 }), { hookStart: 80, hookEnd: 85 });
+  assert.strictEqual(validHook({ clipStart: 80, clipEnd: 140, hookStart: "1;rm", hookEnd: 90 }), null);
+  assert.strictEqual(validHook({ clipStart: 80, clipEnd: 140, hookStart: 90, hookEnd: 130 }), null);
+  const dto = parseRenderDto({
+    videoId: "abcdefghijk",
+    clips: [
+      { rank: 1, clipStart: 80, clipEnd: 140, hookStart: 97, hookEnd: 105 },
+      { rank: 2, clipStart: 200, clipEnd: 260, hookStart: "[v]x", hookEnd: 205 },
+    ],
+  });
+  assert.deepStrictEqual([dto.clips[0].hookStart, dto.clips[0].hookEnd], [97, 105]);
+  assert.ok(!("hookStart" in dto.clips[1]) && !("hookEnd" in dto.clips[1]));
+
+  const args = buildVideoFilterArgs("blur_bg", "clip_1.ass", { start: 17, end: 25 });
+  assert.ok(args[1].includes(",ass=clip_1.ass[v];[v]setpts=PTS-STARTPTS,split[vh][vm];[vh]trim=start=17:end=25"));
+  assert.ok(args[1].endsWith("[hv][ha][vm][am]concat=n=2:v=1:a=1[vo][ao]"));
+  assert.deepStrictEqual(args.slice(2), ["-map", "[vo]", "-map", "[ao]"]);
+  assert.ok(buildVideoFilterArgs("center", undefined, { start: 1, end: 4 })[1].startsWith("[0:v]crop="));
 });

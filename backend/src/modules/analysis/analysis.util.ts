@@ -9,9 +9,12 @@ import type {
   VideoContext,
 } from "../detection/detection.types.js";
 import type { ChapterSummary, Domain, RecommendMode, ScoreWeights, Taxonomy } from "./analysis.types.js";
+import { fitMoment, type MomentWindow } from "./moments.util.js";
 import { DOMAINS } from "./analysis.types.js";
 import {
   buildSentences,
+  cutAfter,
+  cutAfterSentence,
   endQuality,
   findThoughtEnd,
   type Sentence,
@@ -105,7 +108,7 @@ export interface DomainRubric {
   weights: ScoreWeights;
   ontology: string;
   mode: RecommendMode;
-  moment?: { before: number; after: number }; // Seconds kept around a peak in "moment" mode
+  moment?: MomentWindow; // "moment" mode: how much to keep around the event
 }
 
 const words = (list: string) => list.trim().split(/\s+/);
@@ -129,7 +132,8 @@ export const DOMAIN_RUBRICS: Record<Domain, DomainRubric> = {
     weights: { speech: 10, boundary: 10, topic: 20, heat: 60 },
     ontology: "Entities: games, players, in-game events. Best clips: clutch plays, big wins, epic fails, funny reactions.",
     mode: "moment",
-    moment: { before: 12, after: 13 },
+    // ~1 minute: the set-up, the moment, and the streamer's reaction until they finish talking (30-60s after).
+    moment: { before: 20, after: 40, endOnThought: true, hook: true },
   },
   music: {
     categories: ["Music"],
@@ -334,7 +338,7 @@ export function snapToPauses(
   const e = nearest(ends, clip.clipEnd);
   // Whole seconds: the slice download (--download-sections) and caption rebasing both use these values.
   const clipStart = Math.max(lo, s === undefined ? clip.clipStart : Math.floor(s));
-  const clipEnd = Math.min(hi, e === undefined ? clip.clipEnd : Math.ceil(e));
+  const clipEnd = e === undefined ? Math.min(hi, clip.clipEnd) : cutAfter(e, cues.find((c) => c.start >= e)?.start, hi);
   return clipEnd - clipStart >= MIN_PART_DURATION_SECONDS ? withRange(clip, clipStart, clipEnd) : clip;
 }
 
@@ -468,7 +472,12 @@ export function buildPass1Analysis(input: Pass1Input): Pass1Result {
   const cutDuration = input.cutDuration ?? 40;
   // Moments (goals, clutch plays) keep their peak window: only topic parts are re-cut at thoughts.
   const fitted = sentences.length > 0 && cutDuration !== "full" && DOMAIN_RUBRICS[taxonomy.domain].mode === "topic";
-  const candidates = fitted ? fitToThoughts(input, sentences, cutDuration) : input.clips;
+  const momentWindow = DOMAIN_RUBRICS[taxonomy.domain].moment;
+  const candidates = fitted
+    ? fitToThoughts(input, sentences, cutDuration)
+    : momentWindow
+      ? input.clips.map((c) => (c.chapterIndex === undefined ? fitMoment(c, sentences, momentWindow, input.duration) : c))
+      : input.clips;
 
   const weights = DOMAIN_RUBRICS[taxonomy.domain].weights;
   const clips = candidates.map((clip) => ({
@@ -507,6 +516,6 @@ function fitToThoughts(input: Pass1Input, sentences: Sentence[], target: number)
     const videoEnd = input.duration > 0 ? input.duration : clip.clipEnd;
     const start = sentenceStartAt(sentences, clip.clipStart);
     const end = findThoughtEnd(sentences, start, target, videoEnd);
-    return withRange(clip, start, end === undefined ? clip.clipEnd : Math.min(videoEnd, Math.ceil(end)));
+    return withRange(clip, start, end === undefined ? clip.clipEnd : cutAfterSentence(sentences, end, videoEnd));
   });
 }
