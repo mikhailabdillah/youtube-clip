@@ -601,7 +601,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
-  color: var(--text-secondary);
+  color: rgba(209, 209, 209, 1);
 }
 
 /* Results Section */
