@@ -1,6 +1,6 @@
 # Test Cases Specification
 
-Automated coverage: `pnpm test` runs `backend/test/clip-pipeline.test.ts` (TC-01, TC-02, TC-03, TC-07, chapter edge cases, error formatting), `backend/test/captions-analysis.test.ts` (TC-12 to TC-18, plus v2.2 TC-02/TC-11) and `backend/test/app.http.test.ts` (HTTP contract, validation, TC-09c path traversal, 404s, removed pre-v1 routes).
+Automated coverage: `pnpm test` runs `backend/test/clip-pipeline.test.ts` (TC-01, TC-02, TC-03, TC-07, chapter edge cases, error formatting), `backend/test/captions-analysis.test.ts` (TC-12 to TC-21, plus v2.2 TC-02/TC-11) and `backend/test/app.http.test.ts` (HTTP contract, validation, TC-09c path traversal, 404s, removed pre-v1 routes).
 
 **Project:** Project Clipping (`youtube-hype-clipper`)  
 **Scope:** Unit Tests, Integration Tests, Edge Cases, and End-to-End Verification  
@@ -205,3 +205,27 @@ IDs in parentheses are the v2.2 brief's own TC numbers. v2.2 TC-01 = TC-01 here,
 ### TC-18: Grounded Gemini Refinement
 * **Input:** a Gemini response that moves a clip past its chapter end, scores it `150`, and writes a summary citing `9000 tickers including NVDA`.
 * **Expected:** the clip is clamped to the chapter end, the score to `100`, and the summary falls back to Pass 1 (`verifyGroundedClaims` flags `9000`). Unknown candidate ids are ignored.
+
+### TC-19: Recommended Clip Count Follows the Video, Not a Fixed 3
+* **Input:** 20 non-overlapping candidates: (a) 12 scoring ≥ 70, (b) 5 scoring ≥ 70, (c) none ≥ 70; `TOP_N_CLIPS = 3`.
+* **Expected:** (a) 10 clips (`MAX_RECOMMENDED_CLIPS`), all ≥ 70; (b) exactly 5; (c) exactly 3 (the `TOP_N_CLIPS` minimum). Neighbouring parts that share one boundary second both count (not an overlap).
+* **Regression:** before 2026-11-26 every video showed exactly 3 Recommended Clips, whatever its length.
+
+### TC-20: Clips End Where the Conversation Finishes (Subtitle-Based)
+* **Input:** a 52s chapter at `cutDuration = 24` whose subtitles are: …`Kebebasan berpendapat juga mesti diperjuangkan.` (ends 24s) / `Tapi kita juga punya ini.` / `Apa iya kita mau bilang ini enggak perlu?` / `Perlu diperjuangkan oleh aktivis yang mendorong isu ini.` (ends 36s) / `Nah, kalau kampanyenya jalan, …`
+* **Expected:** Part 1 is `0–36s`: it does not stop at 24s (the next sentence opens with `Tapi`, so the thought continues) or at 32s (an unanswered question), and it ends before `Nah,` opens the next point. The last part ends at the chapter end. A sentence that ends inside a cue (`mendorong isu ini. Nah, kalau`) splits at the interpolated word time.
+* **Regression:** `0kP71mTQW2Y` "Langkah 2: kampanye publik (Part 1/3)" was cut at 16:21, after "…tetap mesti diperjuangkan." and before "Tapi kita juga punya ini."; it now runs 15:39–16:31 and ends after "…yang mendorong isu ini."
+
+### TC-21: Topic Reasons Without Filler or Internal Labels
+* **Input:** chapter text `Ini adalah pertanyaan yang mesti dijawab oleh kita bersama. Kampanye publik. Kampanye ini penting. Kita bersama.`
+* **Expected:** chapter keywords are `["kampanye"]`: filler (`adalah`, `bersama`) is skipped, and transcript words said only once (`dijawab`) do not count. No candidate `reason` contains `Clean sentence finish` or `Dense speech`. A clip with no topic match shows its opening words in quotes instead.
+
+### TC-22: Gemini Chapters for a Video Without Chapters
+* **Input:** (a) a Gemini chapter list with unsorted entries, a bad timestamp, an empty title, one entry < 30s after another and one inside the last 30s, for a 600s video; (b) `AnalysisService` with a heatmap-only detection and a fake Gemini returning two chapters, then the same with Gemini returning `null`.
+* **Expected:** (a) three chapters `0–300`, `300–420`, `420–600`, titles single-line, summaries kept in order. (b) `source: "chapters"`, `chaptersBy: "gemini"`, no `message`, Gemini's summaries per chapter, all candidates `source: "chapters"`; a second analysis at `cutDuration: "full"` makes no second Gemini call. With `null`: `source: "heatmap"`, `chaptersBy: null`, heatmap candidates unchanged.
+* **Live check (2026-11-26):** `7tsAnroKzrM` (90 min, transcript) → 14–15 chapters close to the creator's own; `0kP71mTQW2Y` without transcript (YouTube URL) → 4 chapters; `bWp6V92qLxE` (10 min, no chapters) in the UI → "AI Chapters (Gemini)", 2 chapters, 6 recommended clips.
+
+### TC-23: Gemini Auto-Captions When a Video Has No Subtitles
+* **Input:** (a) Gemini segments with an overlap, a negative start, an end past the clip, a non-numeric time, a blank text, and one 14-word segment; (b) `RenderService` with no subtitle track, Gemini enabled and a transcription that fails.
+* **Expected:** (a) cues sorted, clamped to `0..clipDuration`, overlaps trimmed, blanks/bad times dropped, the 14-word segment split into two 7-word cues sharing its time by character count. (b) the job log says `Gemini will transcribe each clip`, then `could not transcribe this clip`, and the clip still renders.
+* **Live check (2026-11-26, Docker):** 40s clip of `bWp6V92qLxE` with captions requested in `ja` (no track): transcribed in 4s, burned-in Indonesian/English captions match the video's own on-screen text; H.264 High yuv420p 1080x1920 + AAC; plays in the browser.

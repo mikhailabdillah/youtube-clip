@@ -67,12 +67,14 @@ INPUT LAYER (300ms Debounced Web UI / 5m Channel Poller)
    │        ├── yt-dlp --dump-single-json  -> chapters, heatmap, categories, tags, caption tracks
    │        ├── detection tiers (chapters -> heatmap -> live chat -> empty)  -> clips (all parts)
    │        ├── yt-dlp --write-subs --write-auto-subs (.vtt, best language first) -> cues (15m cache)
+   │        ├── no creator chapters + GEMINI_API_KEY: Gemini chapters (transcript, else YouTube URL) -> clips
    │        ├── Pass 1: domain taxonomy, chapter + video summaries, 0-100 score per clip, top N
    │        └── Pass 2 (GEMINI_API_KEY): Gemini JSON refinement -> grounding check -> clamp to chapters
    │
    └── 2. POST /api/v1/clips/render { videoId, clips, cropMode, captionStyle }
             ├── yt-dlp --download-sections *start-end  (stream copy)
             ├── captions: slice cues to the clip -> rebase to 0 -> clip_X.ass (next to the MP4)
+            │     (no track + GEMINI_API_KEY: clip audio -> 32k mono AAC -> Gemini transcript -> cues)
             └── ffmpeg (cwd = clip folder): layout filter + ",ass=clip_X.ass" -> MP4; .ass removed
 ```
 
@@ -191,8 +193,10 @@ export interface AnalyzeResult extends Omit<DetectionResult, "context"> {
   availableCaptionLanguages: string[];
   videoSummary: string;
   chapterSummaries: { chapterIndex: number; title: string; formattedRange: string; durationSeconds: number; summary: string }[];
-  recommendedClips: ClipCandidate[];   // top TOP_N_CLIPS, rank 1..N, edges snapped to pauses
+  recommendedClips: ClipCandidate[];   // >= TOP_N_CLIPS, then every clipScore >= 70 up to 10; rank 1..N; ends on a finished thought
   scoredBy: "manual" | "gemini";
+  chaptersBy: "creator" | "gemini" | null; // "gemini": generated because the video had none (§3.10)
+  aiCaptions: boolean;                     // Gemini transcribes clips when the video has no subtitles (§3.10)
 }
 
 // Future AI hook (on hold): plug in transcript/audio analysis without touching the renderer.
@@ -229,6 +233,7 @@ Given `chapters: ChapterSegment[]`, `videoDuration: number`, `cutDuration: numbe
    * Compute `partEnd = Math.min(chEnd, cursor + cutDuration)`.
    * **Remainder Merging:** If `(partEnd - cursor) < MIN_PART_DURATION_SECONDS` and at least one part already exists for this chapter, extend the previous part's `end` to `partEnd` instead of emitting a sub-3-second fragment.
    * Assign `partNumber = 1..M`, `totalParts = M`, `chapterTitle = ch.title`, and format `label` as `"${ch.title} (Part ${partNumber}/${totalParts})"` when `totalParts > 1`, otherwise just `ch.title`.
+   * This fixed split (`splitFixed`) is what detection and the poller use. When subtitles are available, the analysis re-splits the same chapters at thought ends (`buildClipsFromChapters(..., split)`, §3.8), so parts there are 0.75–1.5x `cutDuration`.
 
 ### 3.2 Heatmap & Live Chat Peak Detection (`findTopHypePeaks`)
 1. **Live Chat NDJSON Fallback:** Stream-read `.live_chat.json` line-by-line via `node:readline`. Ignore events where `videoOffsetTimeMsec < 0`. Bucket into `10s` intervals, adding weight `3` for paid ticker/SuperChat actions (`addLiveChatTickerItemAction`) and `1` for regular messages. Smooth with a `[1, 2, 1]` weighted kernel and normalize by `maxVelocity`.
@@ -293,18 +298,28 @@ Style: Default,<font>,<size>,<primary>,&H000000FF,<outline>,&H80000000,-1,0,0,0,
 * **Taxonomy:** score per domain = `4` if the YouTube category matches + `1.5` x keyword hits in title/tags/chapter titles + keyword hits per 1,000 transcript words (English + Indonesian keyword lists). Highest wins; default `entertainment`. `domainOverride` replaces it.
 * **Score (0–100):** weighted mean of the signals that have data, with weights from the domain rubric:
   * `speech` = min(1, words per second / 2.5)
-  * `boundary` = share of clean edges (an edge is clean if no cue straddles it, or a cue starts/ends within 1s of it next to a sentence end or a ≥ 0.3s gap)
-  * `topic` = share of the chapter's top keywords (title + transcript, max 6) spoken in the window
+  * `boundary` = share of clean edges (no sentence straddles the edge by more than 1s, and the last sentence before the end finishes the thought, see "Thought ends" below)
+  * `topic` = share of the chapter's top keywords spoken in the window. Keywords (max 6) = title words + transcript words said ≥ 2 times in the chapter, ranked by `count × ln(1 + chapters / chapters using the word)`, skipping an English + Indonesian filler list (`adalah`, `bersama`, `berarti`, …)
   * `heat` = peak `hypeScore` for heatmap/chat candidates, or the max Most Replayed value over the window for chapter parts
   No transcript and no heat → `50` for every candidate.
-* **Recommended:** every candidate's edges are snapped (≤ 2s, whole seconds, inside the chapter) to subtitle pauses, then the top `TOP_N_CLIPS` non-overlapping by score are re-ranked `1..N`.
+* **Reason:** `Topic: <up to 3 matched keywords>`, plus `Replay peak` / `Chat spike` when heat ≥ 0.7. With a transcript but no topic match it quotes the clip's first ~10 words. Speech density and clean edges feed the score only, they are not shown.
+* **Thought ends (`conversation.util.ts`, with a transcript and a fixed cut duration):** cues are split into sentences on punctuation (word times interpolated inside a cue) and on ≥ 0.7s pauses. Ending after a sentence is not allowed when it ends with `?` (the answer follows), `,` `;` `:`, or a dangling connector (`yang`, `karena`, `to`, …), or when the next sentence opens with a continuation word (`tapi`, `dan`, `terus`, `karena`, `bukan`, `but`, `and`, `so`, …). Otherwise quality = 1, +1 if the next sentence opens a new point (`nah`, `oke`, `pertanyaannya`, `now`, …), +1 for a ≥ 0.7s pause; the chapter/video end is 3.
+  * **Chapter parts** are re-split: from the cursor, take the best-quality end in `[0.75 D, 1.5 D]` (nearest to `D` on ties, never leaving less than `0.5 D` before the chapter end), rounded to whole seconds; the next part starts there. When ≤ `1.5 D` remains, the rest of the chapter is the last part. No acceptable end in range → fixed `D` cut. So a 40s setting gives 30–60s parts.
+  * **Heatmap / chat peaks** start at the sentence being spoken at `clipStart` (≤ 5s earlier) and end at the best thought end in the same window.
+  * Full Chapter mode and videos without subtitles keep the chapter/fixed cuts; their recommended edges are snapped (≤ 2s, whole seconds, inside the chapter) to subtitle pauses as before.
+* **Recommended:** non-overlapping candidates by score (parts sharing one boundary second are not an overlap): always `TOP_N_CLIPS` (default 3), then every other candidate with `clipScore ≥ 70`, up to 10 (`MAX_RECOMMENDED_CLIPS`), re-ranked `1..N`. The analysis asks heatmap/chat detection for up to 10 peaks so those tiers can fill the list too.
 
 ### 3.9 Gemini Refinement & Grounding (`gemini.service.ts`, `grounding.util.ts`)
-* Runs only when `GEMINI_API_KEY` is set (`GEMINI_MODEL`, default `gemini-flash-latest`). Input: Knowledge Graph (video, chapters with keywords, entities, numbers), Pass 1 summaries, the top 40 candidates with chapter bounds and a 400-char excerpt. Output: JSON (`responseJsonSchema`) with `subTopic`, `videoSummary`, `chapterSummaries[]`, `clips[{id, clipScore, clipStart, clipEnd, reason}]`. 60s timeout.
+* Runs only when `GEMINI_API_KEY` is set (`GEMINI_MODEL`, default `gemini-3.5-flash-lite`; the old `gemini-flash-latest` alias returns 404 since 2026-11-26). Input: Knowledge Graph (video, chapters with keywords, entities, numbers), Pass 1 summaries, the top 40 candidates with chapter bounds and a 400-char excerpt. Output: JSON (`responseJsonSchema`) with `subTopic`, `videoSummary`, `chapterSummaries[]`, `clips[{id, clipScore, clipStart, clipEnd, reason}]`. 60s timeout.
 * **Knowledge Graph:** chapters (index, title, bounds, keywords), top entities, every number in title/description/chapters/transcript (normalized to digits), and the full source vocabulary (used only for checking).
 * **`verifyGroundedClaims(text, kg)`:** every number and every ticker-like ALL-CAPS token (`$TSLA`, `BBCA`) in generated text must appear in the source. Ungrounded summaries/reasons fall back to Pass 1; the dropped claims are logged.
 * **Clamping:** clip edges are clamped to `[max(chapterStart, pass1Start - 15), min(chapterEnd, pass1End + 15)]`; scores are rounded and clamped to `0..100`; unknown ids are ignored. If nothing valid comes back, or the call fails, Pass 1 stands (`scoredBy: "manual"`).
 * Results are cached for 15 minutes per `videoId | cutDuration | domain`.
+
+### 3.10 Gemini Chapters & Auto-Captions (`gemini.service.ts`, `ai-chapters.util.ts`, `caption-builder.util.ts`)
+* **Chapters (`generateChapters`):** only when detection found no creator chapters, Gemini is enabled and the duration is known. With subtitles, the prompt is the transcript in ~15s lines prefixed `[HH:MM:SS]` (capped at 400k chars); without, Gemini reads the public YouTube URL (`fileData`, `videoMetadata.fps = 0.2`, `MEDIA_RESOLUTION_LOW`, ~45 tokens/s). It asks for about one chapter per 5 minutes (2–40) as `{start "HH:MM:SS", title, summary}`. Timeouts: 120s (transcript) / 300s (video).
+* **`sanitizeAiChapters`:** drops bad timestamps, empty titles and starts within the last 30s; sorts; keeps starts ≥ 30s apart; forces the first start to 0; each chapter ends where the next starts (last at the duration); titles ≤ 80 chars, summaries ≤ 400, single line. The result goes through `buildClipsFromChapters` and Pass 1 like creator chapters. Gemini summaries replace the extractive ones when they pass `verifyGroundedClaims` against the transcript (no transcript: kept, Gemini watched the video). Cached 15 minutes per video, so a cut-duration or domain change does not call Gemini again; failures are not cached.
+* **Auto-captions (`transcribeAudio`):** when `getCues` finds no track and Gemini is enabled, the render extracts each clip's audio from `*_raw.mp4` (`-vn -ac 1 -ar 16000 -c:a aac -b:a 32k -f adts`, ~4 KB/s, `*_audio.aac`, removed in `finally`) and sends it inline (≤ 15 MB). Model: `GEMINI_TRANSCRIBE_MODEL` (default `gemini-3.5-flash-lite`). Measured on a 40s Indonesian clip: Flash Lite segments were within ~1s of the creator subtitles, `gemini-3.5-flash` drifted 3–5s early. Gemini returns sentence segments; `sanitizeTranscribedCues` clamps them to the clip, removes overlaps and micro-cues, and splits segments into ≤ 7-word cues with time shared by character count. Times are already clip-relative (no rebasing).
 
 ### 3.5 Web API & Input Validation
 | Endpoint | Purpose |

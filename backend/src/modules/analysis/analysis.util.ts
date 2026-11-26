@@ -1,9 +1,23 @@
 import { formatSeconds } from "../../common/utils/time.util.js";
 import type { CaptionCue } from "../captions/captions.types.js";
-import { MIN_PART_DURATION_SECONDS } from "../detection/clip-builder.util.js";
-import type { ChapterSegment, ClipCandidate, HeatmapSegment, VideoContext } from "../detection/detection.types.js";
+import { buildClipsFromChapters, MIN_PART_DURATION_SECONDS } from "../detection/clip-builder.util.js";
+import type {
+  ChapterSegment,
+  ClipCandidate,
+  CutDurationSetting,
+  HeatmapSegment,
+  VideoContext,
+} from "../detection/detection.types.js";
 import type { ChapterSummary, Domain, ScoreWeights, Taxonomy } from "./analysis.types.js";
 import { DOMAINS } from "./analysis.types.js";
+import {
+  buildSentences,
+  endQuality,
+  findThoughtEnd,
+  type Sentence,
+  sentenceStartAt,
+  splitAtThoughts,
+} from "./conversation.util.js";
 
 // English + Indonesian filler words (the main audience); everything else counts as a keyword candidate.
 const STOPWORDS = new Set(
@@ -14,21 +28,33 @@ const STOPWORDS = new Set(
   lo lu kamu kita kami dia mereka ada tidak nggak gak enggak aja juga sih kan nah jadi tapi kalau kalo udah sudah belum
   bisa mau buat untuk dengan atau karena terus lagi akan pada dalam seperti sama saya anda apa siapa mana gimana kenapa
   banget dong deh loh tuh nih eee emang memang kayak gitu gini begitu begini punya bilang tahu tau ya oh eh ah hmm
-  harus banyak lebih sekarang kayaknya mungkin berapa nanti soalnya misalnya pokoknya tahun doang cuma cuman iya`.split(/\s+/)
+  harus banyak lebih sekarang kayaknya mungkin berapa nanti soalnya misalnya pokoknya tahun doang cuma cuman iya
+  adalah bersama berarti orang sejak tiba mesti barang sebuah para hal bahwa oleh saat ketika setelah sebelum masih
+  pernah selalu semua setiap sendiri tetap hanya paling sangat cukup baru lalu kemudian pun lah kah nya gw elo ngga
+  kok biar supaya agar namun tadi tadinya dasarnya sebenarnya bener benar beneran sampai sampe dulu kali kalian ia
+  satu dua tiga empat lima pertama kedua ketiga dibilang ngomong ngomongin kek mah toh wah lho sana sini situ yaitu
+  yakni tersebut macam terhadap antara melalui menjadi jadinya dilakuin bikin make made said say says well right see
+  look way much many even still back now actually basically literally something someone everyone bukan entar ntar
+  jelas`.split(/\s+/)
 );
 
 export function tokenize(text: string): string[] {
   return text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
-/** Most frequent non-filler words (>= 3 letters, not pure numbers). */
-export function extractKeywords(text: string, n = 5): string[] {
+/**
+ * Most frequent non-filler words (>= 3 letters, not pure numbers) said at least `minCount` times.
+ * `weight` boosts distinctive words (e.g. rare in other chapters) over ones said everywhere.
+ */
+export function extractKeywords(text: string, n = 5, minCount = 1, weight: (word: string) => number = () => 1): string[] {
   const counts = new Map<string, number>();
   for (const t of tokenize(text)) {
     if (t.length < 3 || STOPWORDS.has(t) || /^\d+$/.test(t)) continue;
     counts.set(t, (counts.get(t) ?? 0) + 1);
   }
   return [...counts]
+    .filter(([, c]) => c >= minCount)
+    .map(([w, c]): [string, number] => [w, c * weight(w)])
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, n)
     .map(([w]) => w);
@@ -190,7 +216,13 @@ export function withRange(clip: ClipCandidate, clipStart: number, clipEnd: numbe
 
 export function scoreCandidate(
   clip: ClipCandidate,
-  ctx: { cues: CaptionCue[] | null; topicKeywords: string[]; heatmap: HeatmapSegment[]; weights: ScoreWeights }
+  ctx: {
+    cues: CaptionCue[] | null;
+    sentences?: Sentence[]; // buildSentences(cues), passed in to avoid rebuilding per candidate
+    topicKeywords: string[];
+    heatmap: HeatmapSegment[];
+    weights: ScoreWeights;
+  }
 ): { clipScore: number; reason: string } {
   const signals: Array<[weight: number, value: number]> = [];
   const reasons: string[] = [];
@@ -201,22 +233,21 @@ export function scoreCandidate(
     const tokens = tokenize(inWindow.map((c) => c.text).join(" "));
     const speech = Math.min(1, tokens.length / Math.max(1, clip.clipEnd - clip.clipStart) / 2.5);
 
-    // A clean edge either falls between cues or right after a pause/sentence end.
-    const straddles = (t: number) => cues.some((c) => c.start < t - 0.25 && c.end > t + 0.25);
-    const startOk =
-      !straddles(clip.clipStart) ||
-      cues.some((c, i) => Math.abs(c.start - clip.clipStart) <= 1 && (i === 0 || pausesAfter(cues, i - 1)));
-    const endOk =
-      !straddles(clip.clipEnd) || cues.some((c, i) => Math.abs(c.end - clip.clipEnd) <= 1 && pausesAfter(cues, i));
+    // Clean edges: no sentence cut in half, and the last sentence finishes the thought.
+    const sentences = ctx.sentences ?? buildSentences(cues);
+    const straddles = (t: number) => sentences.some((s) => s.start < t - 1 && s.end > t + 1);
+    const last = sentences.findLastIndex((s) => s.end <= clip.clipEnd + 1);
+    const startOk = !straddles(clip.clipStart);
+    const endOk = !straddles(clip.clipEnd) && (last < 0 || endQuality(sentences, last) > 0);
 
     const tokenSet = new Set(tokens);
     const matched = ctx.topicKeywords.filter((k) => tokenSet.has(k));
     const topic = ctx.topicKeywords.length ? matched.length / ctx.topicKeywords.length : 0;
 
     signals.push([weights.speech, speech], [weights.boundary, (Number(startOk) + Number(endOk)) / 2], [weights.topic, topic]);
+    // Speech density and clean edges only feed the score; the reason names what the clip is about.
     if (matched.length) reasons.push(`Topic: ${matched.slice(0, 3).join(", ")}`);
-    if (endOk) reasons.push("Clean sentence finish");
-    if (speech >= 0.8) reasons.push("Dense speech");
+    else if (inWindow.length) reasons.push(`"${quoteOpening(inWindow.map((c) => c.text).join(" "))}"`);
   }
 
   const heat =
@@ -241,6 +272,12 @@ export function scoreCandidate(
   };
 }
 
+/** The first ~10 spoken words, as a preview of what the clip is about. */
+function quoteOpening(text: string, maxWords = 10): string {
+  const w = text.replace(/\s+/g, " ").trim().split(" ");
+  return w.length > maxWords ? `${w.slice(0, maxWords).join(" ")}…` : w.join(" ");
+}
+
 /** Moves each edge to the nearest subtitle pause within `maxShift` seconds, never outside `bounds`. */
 export function snapToPauses(
   clip: ClipCandidate,
@@ -261,13 +298,27 @@ export function snapToPauses(
   return clipEnd - clipStart >= MIN_PART_DURATION_SECONDS ? withRange(clip, clipStart, clipEnd) : clip;
 }
 
-/** Highest clipScore first, skipping clips that overlap an already-picked one; re-ranked 1..n. */
-export function pickRecommended(clips: ClipCandidate[], n: number): ClipCandidate[] {
+/** Recommended clips: every non-overlapping candidate scoring at least this, up to MAX_RECOMMENDED_CLIPS. */
+export const MIN_RECOMMENDED_SCORE = 70;
+export const MAX_RECOMMENDED_CLIPS = 10;
+
+/**
+ * Highest clipScore first, skipping clips that overlap an already-picked one: always `minCount`
+ * (TOP_N_CLIPS) when there are enough candidates, then every other one scoring >= minScore, up to
+ * maxCount. Re-ranked 1..n. Parts that share a boundary second are not an overlap.
+ */
+export function pickRecommended(
+  clips: ClipCandidate[],
+  minCount: number,
+  maxCount = MAX_RECOMMENDED_CLIPS,
+  minScore = MIN_RECOMMENDED_SCORE
+): ClipCandidate[] {
   const sorted = [...clips].sort((a, b) => (b.clipScore ?? 0) - (a.clipScore ?? 0) || a.clipStart - b.clipStart);
   const picked: ClipCandidate[] = [];
   for (const c of sorted) {
-    if (picked.length >= n) break;
-    if (picked.some((p) => c.clipStart < p.clipEnd && p.clipStart < c.clipEnd)) continue;
+    if (picked.length >= Math.max(minCount, maxCount)) break;
+    if (picked.length >= minCount && (c.clipScore ?? 0) < minScore) break;
+    if (picked.some((p) => c.clipStart < p.clipEnd - 1 && p.clipStart < c.clipEnd - 1)) continue;
     picked.push(c);
   }
   return picked.map((c, i) => ({ ...c, rank: i + 1 }));
@@ -281,7 +332,8 @@ export interface Pass1Input {
   cues: CaptionCue[] | null;
   context?: VideoContext;
   domainOverride?: Domain | null;
-  topN: number;
+  cutDuration?: CutDurationSetting;
+  topN: number; // Minimum number of recommended clips (TOP_N_CLIPS)
 }
 
 export interface Pass1Result {
@@ -317,10 +369,16 @@ export function buildPass1Analysis(input: Pass1Input): Pass1Result {
   }
 
   const chapterTexts = chapters.map((c) => cueText(cues, c.start_time, c.end_time));
+  // Chapter topic words: said at least twice in the chapter, weighted toward words other chapters don't use.
+  const chapterFreq = new Map<string, number>();
+  for (const text of chapterTexts) for (const t of new Set(tokenize(text))) chapterFreq.set(t, (chapterFreq.get(t) ?? 0) + 1);
+  const distinct = (w: string) => Math.log(1 + chapters.length / (chapterFreq.get(w) ?? 1));
   const chapterKeywords = chapters.map((c, i) => [
-    ...new Set([...extractKeywords(c.title, 3), ...extractKeywords(chapterTexts[i], 5)]),
+    ...new Set([...extractKeywords(c.title, 3), ...extractKeywords(chapterTexts[i], 5, 2, distinct)]),
   ].slice(0, 6));
-  const videoKeywords = extractKeywords(transcript || [input.title, ...chapterTitles].join(" "), 8);
+  const videoKeywords = transcript
+    ? extractKeywords(transcript, 8, 2)
+    : extractKeywords([input.title, ...chapterTitles].join(" "), 8);
 
   const chapterSummaries: ChapterSummary[] = chapters.map((c, i) => {
     const start = Math.max(0, Math.floor(c.start_time));
@@ -341,22 +399,48 @@ export function buildPass1Analysis(input: Pass1Input): Pass1Result {
       ? `${chapters.length} chapters: ${chapterTitles.slice(0, 3).join("; ")}${more}`
       : input.title;
 
+  // With a transcript, cut parts at finished thoughts instead of every N seconds (Full Chapter keeps the chapter).
+  const sentences = cues ? buildSentences(cues) : [];
+  const cutDuration = input.cutDuration ?? 40;
+  const fitted = sentences.length > 0 && cutDuration !== "full";
+  const candidates = fitted ? fitToThoughts(input, sentences, cutDuration) : input.clips;
+
   const weights = DOMAIN_RUBRICS[taxonomy.domain].weights;
-  const clips = input.clips.map((clip) => ({
+  const clips = candidates.map((clip) => ({
     ...clip,
     ...scoreCandidate(clip, {
       cues,
+      sentences,
       topicKeywords: clip.chapterIndex ? chapterKeywords[clip.chapterIndex - 1] ?? videoKeywords : videoKeywords,
       heatmap: context?.heatmap ?? [],
       weights,
     }),
   }));
 
-  // Snap before picking so the overlap check sees the final ranges.
+  // Snap before picking so the overlap check sees the final ranges. Fitted parts already end on a thought.
   const recommendedClips = pickRecommended(
-    clips.map((c) => snapToPauses(c, cues, parentBounds(c, input.duration))),
+    fitted ? clips : clips.map((c) => snapToPauses(c, cues, parentBounds(c, input.duration))),
     input.topN
   );
 
   return { taxonomy, videoSummary, chapterSummaries, clips, recommendedClips, videoKeywords, chapterKeywords };
+}
+
+/**
+ * Re-cuts candidates so each one ends where the speaker finishes a thought (FR-7.2a):
+ * chapter parts are re-split at thought ends; heatmap/chat peaks start at the sentence being spoken
+ * and end at the next finished thought.
+ */
+function fitToThoughts(input: Pass1Input, sentences: Sentence[], target: number): ClipCandidate[] {
+  if (input.clips[0]?.source === "chapters" && input.chapters?.length) {
+    return buildClipsFromChapters(input.chapters, input.duration, target, (start, end, D) =>
+      splitAtThoughts(sentences, start, end, D)
+    );
+  }
+  return input.clips.map((clip) => {
+    const videoEnd = input.duration > 0 ? input.duration : clip.clipEnd;
+    const start = sentenceStartAt(sentences, clip.clipStart);
+    const end = findThoughtEnd(sentences, start, target, videoEnd);
+    return withRange(clip, start, end === undefined ? clip.clipEnd : Math.min(videoEnd, Math.ceil(end)));
+  });
 }
