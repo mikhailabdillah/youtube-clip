@@ -200,16 +200,17 @@ IDs in parentheses are the v2.2 brief's own TC numbers. v2.2 TC-01 = TC-01 here,
 
 ### TC-17: Whole-Video Summary & 0–100 Score (v2.2 TC-09)
 * **Input:** multi-chapter video with a transcript (`buildPass1Analysis`, or `POST /api/v1/videos/analyze`).
-* **Expected:** a summary for every chapter `1..N`, a domain taxonomy, an integer `clipScore` in `0..100` on every candidate, and `recommendedClips` sorted by score, ranked `1..N`, inside chapter bounds.
+* **Expected:** a summary for every chapter `1..N`, a domain taxonomy, an integer `clipScore` in `0..100` on every candidate, and `recommendedClips` sorted by `clipStart`, ranked `1..N`, inside chapter bounds; with `TOP_N_CLIPS = 1` the on-topic chapter is recommended with all of its parts.
 
 ### TC-18: Grounded Gemini Refinement
 * **Input:** a Gemini response that moves a clip past its chapter end, scores it `150`, and writes a summary citing `9000 tickers including NVDA`.
-* **Expected:** the clip is clamped to the chapter end, the score to `100`, and the summary falls back to Pass 1 (`verifyGroundedClaims` flags `9000`). Unknown candidate ids are ignored.
+* **Expected:** the clip is clamped to the chapter end, the score to `100`, and the summary falls back to Pass 1 (`verifyGroundedClaims` flags `9000`). Unknown candidate ids are ignored. The chapter's other part comes from Pass 1, trimmed to the refined clip's start.
 
 ### TC-19: Recommended Clip Count Follows the Video, Not a Fixed 3
 * **Input:** 20 non-overlapping candidates: (a) 12 scoring ≥ 70, (b) 5 scoring ≥ 70, (c) none ≥ 70; `TOP_N_CLIPS = 3`.
-* **Expected:** (a) 10 clips (`MAX_RECOMMENDED_CLIPS`), all ≥ 70; (b) exactly 5; (c) exactly 3 (the `TOP_N_CLIPS` minimum). Neighbouring parts that share one boundary second both count (not an overlap).
-* **Regression:** before 2026-11-26 every video showed exactly 3 Recommended Clips, whatever its length.
+* **Expected:** (a) 10 clips (`MAX_RECOMMENDED_CLIPS`), all ≥ 70; (b) exactly 5; (c) exactly 3 (the `TOP_N_CLIPS` minimum). Neighbouring parts that share one boundary second both count (not an overlap). The picked clips come back in video order, ranked `1..N` that way.
+* **Whole chapters:** chapters `0–120` (3 parts), `120–200` (2 parts), `200–240` (1 part); Langkah 1 Part 1 scores 90, Langkah 2 Part 2 scores 85, the rest 20; `minCount = 1` → all 5 parts of the first two chapters, ranked 1–5 in video order; with `maxCount = 4` only the 3 parts of the first chapter.
+* **Regression:** before 2026-11-26 every video showed exactly 3 Recommended Clips, whatever its length. Until the later 2026-11-26 change a chapter could show `Part 1/2` without `Part 2/2`.
 
 ### TC-20: Clips End Where the Conversation Finishes (Subtitle-Based)
 * **Input:** a 52s chapter at `cutDuration = 24` whose subtitles are: …`Kebebasan berpendapat juga mesti diperjuangkan.` (ends 24s) / `Tapi kita juga punya ini.` / `Apa iya kita mau bilang ini enggak perlu?` / `Perlu diperjuangkan oleh aktivis yang mendorong isu ini.` (ends 36s) / `Nah, kalau kampanyenya jalan, …`
@@ -229,3 +230,17 @@ IDs in parentheses are the v2.2 brief's own TC numbers. v2.2 TC-01 = TC-01 here,
 * **Input:** (a) Gemini segments with an overlap, a negative start, an end past the clip, a non-numeric time, a blank text, and one 14-word segment; (b) `RenderService` with no subtitle track, Gemini enabled and a transcription that fails.
 * **Expected:** (a) cues sorted, clamped to `0..clipDuration`, overlaps trimmed, blanks/bad times dropped, the 14-word segment split into two 7-word cues sharing its time by character count. (b) the job log says `Gemini will transcribe each clip`, then `could not transcribe this clip`, and the clip still renders.
 * **Live check (2026-11-26, Docker):** 40s clip of `bWp6V92qLxE` with captions requested in `ja` (no track): transcribed in 4s, burned-in Indonesian/English captions match the video's own on-screen text; H.264 High yuv420p 1080x1920 + AAC; plays in the browser.
+
+### TC-24: Auto Domain Ignores Money Words Said in Passing
+* **Input:** (a) "Persija vs Persib 2-1 Highlights", category Sports, commentary plus 3 mentions of a transfer fee; (b) "Elden Ring blind run", Gaming, English speech with "main"; (c) "Ngobrol santai", People & Blogs, tag podcast, talk about salary; (d) an investing podcast; (e) a News & Politics video about a law.
+* **Expected:** (a) `sports`, (b) `games`, (c) `podcast_talk`, (d) `finance`, (e) `news`.
+* **Regression:** before 2026-11-26 (a) and (c) were `finance`.
+
+### TC-25: Gemini Moments Are Validated and Windowed
+* **Input:** moments with a duplicate within 20s, a score of 150, a label with a newline, a time past the end, an unparsable time and a blank label; video 3000s; sports window.
+* **Expected:** two moments (kick-off at 5s clamped to 100, the goal at 1390s keeping the higher-scored duplicate), clips `0–25` and `1375–1410`, `source: "moments"`, label as `chapterTitle`.
+
+### TC-26: Sports and Games Use Moments, Never Chapters
+* **Input:** heatmap-tier video (peak at 300s), Gemini faked: (a) domain sports + two moments; (b) domain sports, moments fail; (c) override `games`.
+* **Expected:** (a) `source: "moments"`, Gemini summary, `scoredBy: "gemini"`, clips `105–140` and `285–320` ranked in time order, no chapter or refinement call; (b) the heatmap peak re-cut to `285–320`, no chapters; (c) `288–313`, no domain call.
+* **Live check (2026-11-26):** `KreUik6uD50` (Persija vs Persib extended highlights, 16 min) → Auto · Sports; Gemini: 3 goals (41', 81', 90+4') plus saves, each 35s; with Gemini overloaded (503) the 2 heatmap peaks, both goals. `GCWkjdE8TQw` (10 min Valorant) → Auto · games, 8 "ACE" moments of 25s.

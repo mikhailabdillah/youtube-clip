@@ -1,6 +1,5 @@
 // Application State
 let selectedCropMode = "blur_bg";
-let selectedCutDuration = 40; // 10, 20, 30, 40, 60, or "full"
 let selectedDomainOverride = null; // null = auto-detected domain
 let currentInspectionData = null; // AnalyzeResult from /api/v1/videos/analyze
 let debounceTimer = null;
@@ -24,8 +23,6 @@ const urlInput = document.getElementById("url-input");
 const clearInputBtn = document.getElementById("clear-input-btn");
 const inputSpinner = document.getElementById("input-inspect-spinner");
 
-const fullChapterChip = document.getElementById("full-chapter-chip");
-const durationChips = document.querySelectorAll(".duration-chip");
 const cropChips = document.querySelectorAll(".crop-chip");
 
 const previewSection = document.getElementById("preview-section");
@@ -35,7 +32,6 @@ const previewDurationBadge = document.getElementById("preview-duration-badge");
 const renderBtn = document.getElementById("render-btn");
 const selectedClipsCount = document.getElementById("selected-clips-count");
 const totalSegmentsCount = document.getElementById("total-segments-count");
-const activeCutLabel = document.getElementById("active-cut-label");
 const masterSelectAll = document.getElementById("master-select-all");
 const checklistItems = document.getElementById("checklist-items");
 const previewEmptyState = document.getElementById("preview-empty-state");
@@ -91,35 +87,12 @@ function formatSeconds(totalSec) {
   return [hrs, mins, secs].map((v) => String(v).padStart(2, "0")).join(":");
 }
 
-// Format duration label (e.g. 213s -> 3m 33s)
-function formatDurationSummary(sec) {
-  const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
-  return m > 0 ? `${m}m ${s}s` : `${s}s`;
-}
-
 // Chapter titles and video titles come from YouTube: escape before putting them in innerHTML.
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (ch) => (
     { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]
   ));
 }
-
-// Update Cut Time selector
-durationChips.forEach((chip) => {
-  chip.addEventListener("click", () => {
-    durationChips.forEach((c) => c.classList.remove("active"));
-    chip.classList.add("active");
-    const rawVal = chip.getAttribute("data-duration");
-    selectedCutDuration = rawVal === "full" ? "full" : Number(rawVal);
-    activeCutLabel.textContent = rawVal === "full" ? "Full Chapter" : `${rawVal}s`;
-
-    // Re-inspect: the server caches metadata for 15 minutes, so this does not re-run yt-dlp.
-    if (currentInspectionData && urlInput.value.trim()) {
-      inspectUrl(urlInput.value.trim());
-    }
-  });
-});
 
 // Crop Mode selector
 cropChips.forEach((chip) => {
@@ -134,8 +107,10 @@ cropChips.forEach((chip) => {
 const DOMAIN_LABELS = {
   sports: "Sports",
   games: "Games",
+  music: "Music",
   finance: "Finance",
   tech: "Tech",
+  news: "News / Politics",
   podcast_talk: "Podcast / Talk",
   education: "Education",
   entertainment: "Entertainment",
@@ -296,7 +271,6 @@ async function inspectUrl(url) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         url,
-        cutDurationSeconds: selectedCutDuration === "full" ? null : selectedCutDuration,
         domainOverride: selectedDomainOverride,
       }),
       signal: activeAbortController.signal,
@@ -321,7 +295,7 @@ async function inspectUrl(url) {
 function renderPreview(data) {
   previewSection.hidden = false;
   previewVideoTitle.textContent = data.title || "YouTube Video";
-  previewDurationBadge.textContent = data.duration ? formatDurationSummary(data.duration) : "Unknown length";
+  previewDurationBadge.textContent = data.duration ? formatSeconds(data.duration) : "Unknown length";
 
   // Tier 1: Chapters, Tier 2: Heatmap, Tier 3: Live Chat, Tier 4: Empty
   let badgeText = "No Metadata";
@@ -330,23 +304,15 @@ function renderPreview(data) {
   if (data.source === "chapters") {
     badgeText = data.chaptersBy === "gemini" ? "AI Chapters (Gemini)" : "Video Chapters";
     badgeClass = "badge";
-    fullChapterChip.disabled = false;
   } else if (data.source === "heatmap") {
     badgeText = "Most Replayed Heatmap";
     badgeClass = "badge";
-    fullChapterChip.disabled = true;
-    if (selectedCutDuration === "full") {
-      switchDurationToDefault();
-    }
   } else if (data.source === "live_chat") {
     badgeText = "Live Chat Velocity";
     badgeClass = "badge";
-    fullChapterChip.disabled = true;
-    if (selectedCutDuration === "full") {
-      switchDurationToDefault();
-    }
-  } else {
-    fullChapterChip.disabled = true;
+  } else if (data.source === "moments") {
+    badgeText = "AI Moments (Gemini)";
+    badgeClass = "badge";
   }
 
   previewSourceBadge.textContent = badgeText;
@@ -400,14 +366,6 @@ function renderPreview(data) {
   allPartsTitle.textContent = data.source === "chapters" ? "All chapter parts" : "All candidates";
   totalSegmentsCount.textContent = data.clips.length;
   applyCurrentDurationToPreview();
-}
-
-function switchDurationToDefault() {
-  selectedCutDuration = 40;
-  durationChips.forEach((c) => {
-    c.classList.toggle("active", c.getAttribute("data-duration") === "40");
-  });
-  activeCutLabel.textContent = "40s";
 }
 
 // One checklist row. `key` is "rec:<i>" (recommendedClips[i]) or "part:<i>" (clips[i]).
@@ -662,6 +620,7 @@ function renderResults(videoResult) {
     chapters: "Video Chapters",
     heatmap: "Most Replayed Heatmap",
     live_chat: "Live Chat Replay Velocity",
+    moments: "AI Moments (Gemini)",
   };
 
   resultSourceBadge.textContent = sourceLabels[videoResult.source] || videoResult.source;

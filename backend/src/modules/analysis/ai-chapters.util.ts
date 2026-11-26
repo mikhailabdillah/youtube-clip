@@ -33,7 +33,7 @@ export function parseTimestamp(value: unknown): number | null {
 }
 
 /** Single-line plain text, control characters removed, capped. */
-function cleanText(value: unknown, max: number): string {
+export function cleanText(value: unknown, max: number): string {
   return String(value ?? "")
     .replace(/[\u0000-\u001f\u007f]/g, " ")
     .replace(/\s+/g, " ")

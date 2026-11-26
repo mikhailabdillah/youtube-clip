@@ -7,11 +7,13 @@ import { RenderService } from "../src/modules/render/render.service.js";
 import {
   buildPass1Analysis,
   classifyDomain,
+  DOMAIN_RUBRICS,
   extractKeywords,
   MAX_RECOMMENDED_CLIPS,
   pickRecommended,
   scoreCandidate,
 } from "../src/modules/analysis/analysis.util.js";
+import { buildMomentClips, sanitizeAiMoments } from "../src/modules/analysis/moments.util.js";
 import { buildSentences, splitAtThoughts } from "../src/modules/analysis/conversation.util.js";
 import { applyRefinement, buildKnowledgeGraph, verifyGroundedClaims } from "../src/modules/analysis/grounding.util.js";
 import {
@@ -188,7 +190,7 @@ test("TC-17 (v2.2 TC-09): summaries for every chapter and integer 0-100 scores i
     clips,
     cues,
     context: { categories: ["Education"], tags: ["stocks"], description: "", captionLanguages: ["en"], heatmap: [] },
-    topN: 2,
+    topN: 1,
   });
 
   assert.strictEqual(result.taxonomy.domain, "finance");
@@ -196,10 +198,12 @@ test("TC-17 (v2.2 TC-09): summaries for every chapter and integer 0-100 scores i
   assert.ok(result.chapterSummaries.every((c) => c.summary.length > 0));
   assert.ok(result.clips.every((c) => Number.isInteger(c.clipScore) && c.clipScore! >= 0 && c.clipScore! <= 100));
 
+  // One topic (the on-topic chapter), recommended with every one of its parts.
   const rec = result.recommendedClips;
-  assert.strictEqual(rec.length, 2);
-  assert.deepStrictEqual(rec.map((c) => c.rank), [1, 2]);
-  assert.ok(rec[0].clipScore! >= rec[1].clipScore!);
+  assert.ok(rec.length >= 2);
+  assert.deepStrictEqual(rec.map((c) => c.partNumber), Array.from({ length: rec[0].totalParts! }, (_, i) => i + 1));
+  assert.deepStrictEqual(rec.map((c) => c.rank), rec.map((_, i) => i + 1));
+  assert.ok(rec[0].clipStart < rec[1].clipStart, "recommended clips are in video order");
   assert.ok(rec.every((c) => c.chapterIndex === 1), "the on-topic chapter wins");
   assert.ok(rec.every((c) => c.clipStart >= 0 && c.clipEnd <= 80));
   assert.match(rec[0].reason!, /Topic: /);
@@ -263,9 +267,11 @@ test("TC-18: Gemini refinement stays inside the parent chapter and drops ungroun
   );
   assert.strictEqual(refined.videoSummary, "pass1 summary");
   assert.strictEqual(refined.chapterSummaries[0].summary, "Explains the stock market and dividend investing.");
-  assert.strictEqual(refined.recommendedClips.length, 1);
-  const [clip] = refined.recommendedClips;
-  assert.deepStrictEqual([clip.clipStart, clip.clipEnd, clip.clipScore, clip.rank], [30, 80, 100, 1]);
+  // Part 2/2 won; Part 1/2 comes along from Pass 1, trimmed to where the refined part now starts.
+  assert.strictEqual(refined.recommendedClips.length, 2);
+  const [part1, clip] = refined.recommendedClips;
+  assert.deepStrictEqual([part1.partNumber, part1.clipStart, part1.clipEnd, part1.rank], [1, 0, 30, 1]);
+  assert.deepStrictEqual([clip.clipStart, clip.clipEnd, clip.clipScore, clip.rank], [30, 80, 100, 2]);
   assert.ok(refined.rejected.includes("9000"));
 });
 
@@ -291,6 +297,25 @@ test("TC-19: recommended clips are every strong candidate, not a fixed TOP_N_CLI
     { ...parts[1], clipStart: 40, clipEnd: 80, clipScore: 90 },
   ];
   assert.strictEqual(pickRecommended(adjacent, 1).length, 2);
+  // Picked by score, returned in time order and ranked that way.
+  const ordered = pickRecommended(scored((i) => (i === 15 ? 95 : i === 2 ? 85 : i === 9 ? 75 : 10)), 3);
+  assert.deepStrictEqual(ordered.map((c) => c.clipStart), [80, 360, 600]);
+  assert.deepStrictEqual(ordered.map((c) => c.rank), [1, 2, 3]);
+
+  // A picked chapter brings all its parts, even weak ones; the cap counts clips, not just topics.
+  const long = buildClipsFromChapters(
+    [
+      { start_time: 0, end_time: 120, title: "Langkah 1" },
+      { start_time: 120, end_time: 200, title: "Langkah 2" },
+      { start_time: 200, end_time: 240, title: "Outro" },
+    ],
+    240,
+    40
+  ).map((c) => ({ ...c, clipScore: c.chapterIndex === 1 && c.partNumber === 1 ? 90 : c.chapterIndex === 2 && c.partNumber === 2 ? 85 : 20 }));
+  const whole = pickRecommended(long, 1);
+  assert.deepStrictEqual(whole.map((c) => [c.chapterIndex, c.partNumber, c.totalParts]), [[1, 1, 3], [1, 2, 3], [1, 3, 3], [2, 1, 2], [2, 2, 2]]);
+  assert.deepStrictEqual(whole.map((c) => c.rank), [1, 2, 3, 4, 5]);
+  assert.strictEqual(pickRecommended(long, 1, { maxCount: 4 }).length, 3, "Langkah 2 would go past the cap");
 });
 
 // "Langkah 2" pattern from a real video: a sentence end that is NOT the end of the thought ("Tapi ..." follows),
@@ -399,7 +424,7 @@ test("TC-22: Gemini chapters are sanitized: valid times only, sorted, >= 30s apa
 });
 
 /** Detection with no creator chapters (heatmap tier), Gemini faked. */
-function fakeAnalysis(aiChapters: unknown) {
+function fakeAnalysis(aiChapters: unknown, ai: { domain?: string | null; moments?: unknown } = {}) {
   const detection = {
     videoId: "abcdefghijk",
     title: "Stream",
@@ -414,8 +439,10 @@ function fakeAnalysis(aiChapters: unknown) {
   const calls: string[] = [];
   const gemini = {
     enabled: true,
+    classifyDomain: async () => (calls.push("domain"), ai.domain ?? null),
+    findMoments: async () => (calls.push("moments"), ai.moments ?? null),
     generateChapters: async () => (calls.push("chapters"), aiChapters),
-    refine: async () => null,
+    refine: async () => (calls.push("refine"), null),
   };
   const service = new AnalysisService(
     { detectHypeClips: async () => detection } as any,
@@ -443,7 +470,7 @@ test("TC-22: a video without chapters gets Gemini chapters; Gemini failing keeps
   assert.ok(result.clips.length >= 2 && result.clips.every((c) => c.source === "chapters" && c.chapterIndex));
   // A different cut duration re-splits the same chapters without asking Gemini again.
   await service.analyze({ url: "https://www.youtube.com/watch?v=abcdefghijk", cutDuration: "full", domainOverride: null });
-  assert.deepStrictEqual(calls, ["chapters"]);
+  assert.deepStrictEqual(calls.filter((c) => c === "chapters"), ["chapters"]);
 
   const failed = await fakeAnalysis(null).service.analyze({
     url: "https://www.youtube.com/watch?v=abcdefghijk",
@@ -509,4 +536,91 @@ test("TC-23: no subtitle track + Gemini -> each clip is transcribed; a failed tr
   assert.deepStrictEqual(seen, [null, null]);
   assert.ok(messages.some((m) => /Gemini will transcribe each clip/.test(m)));
   assert.ok(messages.some((m) => /could not transcribe this clip/.test(m)));
+});
+
+const domainOf = (title: string, categories: string[], tags: string[], transcript: string) =>
+  classifyDomain({ title, categories, tags, description: "", chapterTitles: [] }, transcript).domain;
+const say = (text: string, times: number) => Array(times).fill(text).join(" ");
+
+test("TC-24: Auto domain follows the category and the main topic, not money words said in passing", () => {
+  // Before 2026-11-26 the first and third were "finance" (generic money words, weak category weight).
+  assert.strictEqual(
+    domainOf("Persija vs Persib 2-1 Highlights Liga 1", ["Sports"], [],
+      say("umpan silang dari kiri tendangan keras dan penyelamatan kiper luar biasa", 40) + say(" harga transfer 20 miliar gaji 1 juta", 3)),
+    "sports"
+  );
+  assert.strictEqual(
+    domainOf("Elden Ring blind run ep 5", ["Gaming"], [], say("okay so the main thing here is we need to dodge this attack", 40)),
+    "games"
+  );
+  assert.strictEqual(
+    domainOf("Ngobrol santai bareng Raditya", ["People & Blogs"], ["podcast"], say("jadi gue tuh dulu kerja gaji 5 juta terus duit habis", 40)),
+    "podcast_talk"
+  );
+  // A real investing talk is still finance, and News & Politics is its own domain.
+  assert.strictEqual(
+    domainOf("Investasi saham buat pemula | podcast", ["People & Blogs"], [], say("beli saham yang bagi dividen jangan trading harian", 40)),
+    "finance"
+  );
+  assert.strictEqual(domainOf("Revisi UU Polri, kenapa percuma?", ["News & Politics"], [], say("undang undang ini dibahas dpr", 20)), "news");
+});
+
+test("TC-25: Gemini moments are validated, de-duplicated and cut to the domain's window", () => {
+  const moments = sanitizeAiMoments(
+    [
+      { time: "00:23:10", label: "Gol Marselino 23'", description: "Header from a corner.", score: 95 },
+      { time: "00:23:20", label: "Replay of the goal", description: "Same goal again.", score: 70 }, // same event
+      { time: "00:00:05", label: "Kick off\n", description: "", score: 150 },
+      { time: "02:00:00", label: "Past the end", description: "", score: 80 },
+      { time: "nope", label: "Bad time", description: "", score: 80 },
+      { time: "00:10:00", label: "   ", description: "", score: 80 },
+    ],
+    3000
+  );
+  assert.deepStrictEqual(moments, [
+    { time: 5, label: "Kick off", description: "", score: 100 },
+    { time: 1390, label: "Gol Marselino 23'", description: "Header from a corner.", score: 95 },
+  ]);
+  const clips = buildMomentClips(moments!, 3000, DOMAIN_RUBRICS.sports.moment!);
+  assert.deepStrictEqual(clips.map((c) => [c.clipStart, c.clipEnd, c.source, c.chapterTitle, c.clipScore]), [
+    [0, 25, "moments", "Kick off", 100],
+    [1375, 1410, "moments", "Gol Marselino 23'", 95],
+  ]);
+  assert.strictEqual(sanitizeAiMoments("x", 3000), null);
+});
+
+test("TC-26: sports/games use moments, never Gemini chapters or parts", async () => {
+  const url = "https://www.youtube.com/watch?v=abcdefghijk";
+  const moments = sanitizeAiMoments(
+    [
+      { time: "00:02:00", label: "Great save", description: "Keeper tips it over.", score: 80 },
+      { time: "00:05:00", label: "Gol 5'", description: "Low finish.", score: 92 },
+    ],
+    600
+  );
+  const { service, calls } = fakeAnalysis(null, { domain: "sports", moments: { summary: "A 2-1 win.", moments } });
+  const result = await service.analyze({ url, cutDuration: 40, domainOverride: null });
+  assert.strictEqual(result.taxonomy?.domain, "sports");
+  assert.strictEqual(result.source, "moments");
+  assert.strictEqual(result.videoSummary, "A 2-1 win.");
+  assert.strictEqual(result.scoredBy, "gemini");
+  assert.deepStrictEqual(result.recommendedClips.map((c) => [c.label, c.clipStart, c.clipEnd, c.rank]), [
+    ["Great save", 105, 140, 1],
+    ["Gol 5'", 285, 320, 2],
+  ]);
+  assert.deepStrictEqual(calls, ["domain", "moments"], "no chapters, no text refinement");
+
+  // Gemini finds nothing: the heatmap peak (300s) is re-cut to the sports window, still no chapters.
+  const fallback = fakeAnalysis(null, { domain: "sports", moments: null });
+  const peaks = await fallback.service.analyze({ url, cutDuration: 40, domainOverride: null });
+  assert.strictEqual(peaks.source, "heatmap");
+  assert.deepStrictEqual(peaks.clips.map((c) => [c.clipStart, c.clipEnd, c.chapterIndex]), [[285, 320, undefined]]);
+  assert.ok(!fallback.calls.includes("chapters"));
+
+  // A manual override wins over Gemini's domain and skips the domain call.
+  const games = fakeAnalysis(null, { domain: "sports", moments: null });
+  const g = await games.service.analyze({ url, cutDuration: 40, domainOverride: "games" });
+  assert.strictEqual(g.taxonomy?.domain, "games");
+  assert.deepStrictEqual(g.clips.map((c) => [c.clipStart, c.clipEnd]), [[288, 313]]);
+  assert.ok(!games.calls.includes("domain"));
 });
