@@ -64,6 +64,8 @@ This document defines the formal release and verification criteria for **Project
 * **AC-7.2a (Finished conversations):** With subtitles and a fixed cut duration, no candidate ends right before a sentence that opens with a continuation word (`tapi`, `dan`, `but`, …) or right after a question, unless that is the chapter end. Reasons never show `Clean sentence finish` / `Dense speech` or filler words. *(TC-20, TC-21)*
 * **AC-7.3 (Grounded Gemini Refinement):** When Gemini runs, every returned `clipStart`/`clipEnd` stays inside its parent chapter, and summaries/reasons that mention numbers or tickers absent from the video are replaced by the Pass 1 text. *(v2.2 AC-2.3)*
 * **AC-7.5 (Gemini chapters):** With `GEMINI_API_KEY`, analyzing a video that has no creator chapters returns `source: "chapters"`, `chaptersBy: "gemini"`, chapters that start at 0, are ≥ 30s apart and end at the video duration, and a summary per chapter. Changing the cut duration reuses the same chapters (no second Gemini call). If Gemini fails, the response is the heatmap/chat/empty result it would have been without Gemini. *(TC-22)*
+* **AC-7.6 (Moments):** A sports, games or music video is never cut into chapter parts: every recommended clip is one event, `before + after` seconds around it (sports 35s), with Gemini's label as its title when Gemini runs, otherwise a heatmap/chat peak. A football highlights video with Gemini lists its goals and big saves by name.
+* **AC-7.7 (Auto domain):** A Sports/Gaming/Music category video stays in that domain even when its transcript mentions money; a podcast that talks about salaries is `podcast_talk`, not `finance`.
 * **AC-7.4 (Filename):** Covered by AC-4.4. *(v2.2 AC-2.4)*
 
 ---

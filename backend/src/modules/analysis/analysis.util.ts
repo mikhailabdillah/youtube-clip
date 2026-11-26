@@ -8,7 +8,7 @@ import type {
   HeatmapSegment,
   VideoContext,
 } from "../detection/detection.types.js";
-import type { ChapterSummary, Domain, ScoreWeights, Taxonomy } from "./analysis.types.js";
+import type { ChapterSummary, Domain, RecommendMode, ScoreWeights, Taxonomy } from "./analysis.types.js";
 import { DOMAINS } from "./analysis.types.js";
 import {
   buildSentences,
@@ -99,64 +99,103 @@ export function summarizeText(text: string, maxChars = 240): string {
 // Domain taxonomy (FR-3.3): controlled domains, how to detect them, and how to score clips in them.
 // ---------------------------------------------------------------------------------------------
 
-export const DOMAIN_RUBRICS: Record<
-  Domain,
-  { categories: string[]; keywords: string[]; weights: ScoreWeights; ontology: string }
-> = {
+export interface DomainRubric {
+  categories: string[]; // YouTube categories that point to this domain
+  keywords: string[]; // Words specific to the domain: everyday words ("money", "main", "story") match everything
+  weights: ScoreWeights;
+  ontology: string;
+  mode: RecommendMode;
+  moment?: { before: number; after: number }; // Seconds kept around a peak in "moment" mode
+}
+
+const words = (list: string) => list.trim().split(/\s+/);
+
+export const DOMAIN_RUBRICS: Record<Domain, DomainRubric> = {
   sports: {
     categories: ["Sports"],
-    keywords: `match goal goals score team player players league coach win wins final championship season tournament
-      sepak bola gol pertandingan tim pemain liga juara pelatih`.split(/\s+/),
-    weights: { speech: 15, boundary: 15, topic: 25, heat: 45 },
-    ontology: "Entities: teams, players, scores, match events. Best clips: goals, decisive plays, crowd or commentator reactions.",
+    keywords: words(`football soccer goal goals gol striker goalkeeper kiper penalty penalti offside corner freekick
+      hattrick league liga pertandingan sepakbola bola futsal basket basketball nba badminton bulutangkis motogp
+      formula f1 ufc tinju boxing tournament championship juara highlights`),
+    weights: { speech: 10, boundary: 10, topic: 20, heat: 60 },
+    ontology:
+      "Entities: teams, players, match events. Best clips: goals, great saves, near misses, skills, red cards, decisive plays with the crowd or commentator reaction.",
+    mode: "moment",
+    moment: { before: 15, after: 20 }, // build-up, then the celebration/replay
   },
   games: {
     categories: ["Gaming"],
-    keywords: `game games gaming gameplay level boss rank ranked stream match kill clutch build minecraft valorant fortnite
-      roblox mobile legends mabar push rank main`.split(/\s+/),
-    weights: { speech: 15, boundary: 15, topic: 20, heat: 50 },
-    ontology: "Entities: games, players, ranks, in-game events. Best clips: clutch moments, fails, funny reactions, big wins.",
+    keywords: words(`gaming gameplay gamer boss ranked clutch speedrun respawn minecraft valorant fortnite roblox
+      mobile legends mlbb pubg dota genshin gta esports mabar noob`),
+    weights: { speech: 10, boundary: 10, topic: 20, heat: 60 },
+    ontology: "Entities: games, players, in-game events. Best clips: clutch plays, big wins, epic fails, funny reactions.",
+    mode: "moment",
+    moment: { before: 12, after: 13 },
+  },
+  music: {
+    categories: ["Music"],
+    keywords: words(`song lagu music musik concert konser cover lyrics lirik album remix acoustic akustik karaoke
+      chorus reff band singer penyanyi`),
+    weights: { speech: 5, boundary: 15, topic: 10, heat: 70 },
+    ontology: "Entities: songs, artists, performances. Best clips: the chorus, a drop, a high note, the crowd singing along.",
+    mode: "moment",
+    moment: { before: 10, after: 20 },
   },
   finance: {
     categories: [],
-    keywords: `stock stocks market invest investing investment investor crypto bitcoin dividend portfolio trading trader
-      money income salary debt loan interest inflation tax savings budget saham uang gaji investasi tabungan utang
-      cicilan reksadana kripto bunga dividen pajak nabung duit modal bisnis keuangan juta ribu miliar pinjaman`.split(/\s+/),
+    keywords: words(`stock stocks saham invest investing investment investor investasi crypto bitcoin kripto dividend
+      dividen portfolio portofolio trading trader reksadana obligasi inflation inflasi ihsg emiten nasdaq forex`),
     weights: { speech: 25, boundary: 30, topic: 35, heat: 10 },
     ontology:
       "Entities: tickers, assets, amounts, rates, people's financial situations. Best clips: one clear question and answer, concrete advice, numbers stated by the speaker. Never invent figures.",
+    mode: "topic",
   },
   tech: {
     categories: ["Science & Technology"],
-    keywords: `code coding software api app apps model server data programming developer typescript javascript python
-      chip phone laptop computer cloud database startup product feature aplikasi teknologi`.split(/\s+/),
+    keywords: words(`coding software programming programmer developer typescript javascript python smartphone laptop
+      gadget chip processor database startup teknologi unboxing review android iphone`),
     weights: { speech: 25, boundary: 30, topic: 35, heat: 10 },
     ontology: "Entities: products, tools, companies, technical concepts. Best clips: a single concept explained end to end, a demo result, a strong opinion.",
+    mode: "topic",
+  },
+  news: {
+    categories: ["News & Politics"],
+    keywords: words(`news berita politics politik election pemilu pilkada government pemerintah president presiden
+      minister menteri dpr parliament policy kebijakan undang korupsi kpk polri breaking`),
+    weights: { speech: 25, boundary: 35, topic: 30, heat: 10 },
+    ontology: "Entities: people, institutions, laws, events. Best clips: one claim or argument stated completely, a key quote, a clear explanation of what happened.",
+    mode: "topic",
   },
   podcast_talk: {
-    categories: ["People & Blogs", "News & Politics"],
-    keywords: `podcast episode guest interview story conversation talk opinion ngobrol cerita obrolan bincang tamu`.split(/\s+/),
+    categories: ["People & Blogs"],
+    keywords: words(`podcast episode guest interview ngobrol obrolan bincang tamu wawancara`),
     weights: { speech: 30, boundary: 35, topic: 25, heat: 10 },
     ontology: "Entities: hosts, guests, stories, opinions. Best clips: a complete story or hot take with a clean ending.",
+    mode: "topic",
   },
   education: {
     categories: ["Education", "Howto & Style"],
-    keywords: `learn learning lesson explain tutorial course study student teacher guide tips belajar materi cara
-      mahasiswa sekolah kuliah pelajaran`.split(/\s+/),
+    keywords: words(`tutorial lesson course lecture belajar materi pelajaran kuliah mahasiswa`),
     weights: { speech: 25, boundary: 35, topic: 30, heat: 10 },
     ontology: "Entities: concepts, steps, examples. Best clips: one idea or step explained completely.",
+    mode: "topic",
   },
   entertainment: {
-    categories: ["Entertainment", "Comedy", "Music", "Film & Animation", "Pets & Animals", "Travel & Events"],
-    keywords: `funny prank react reaction music song movie film vlog challenge comedy lucu lagu`.split(/\s+/),
+    categories: ["Entertainment", "Comedy", "Film & Animation", "Pets & Animals", "Travel & Events"],
+    keywords: words(`prank reaction react vlog challenge comedy komedi lucu standup sketch`),
     weights: { speech: 20, boundary: 20, topic: 20, heat: 40 },
     ontology: "Entities: people, bits, reactions. Best clips: punchlines, reactions, surprising moments.",
+    mode: "topic",
   },
 };
 
+/** Categories uploaders rarely pick by accident; the generic ones (People & Blogs, Entertainment) count less. */
+const STRONG_CATEGORIES = new Set(["Sports", "Gaming", "Music"]);
+
 /**
  * Picks the domain with the strongest evidence: YouTube category, keyword hits in the title/tags/chapter
- * titles, and keyword density in the transcript (hits per 1,000 words). Defaults to entertainment.
+ * titles, and keyword density in the transcript (hits per 1,000 words). The transcript is capped so a few
+ * words in passing (a transfer fee in a match) cannot outweigh a Sports/Gaming/Music category.
+ * Defaults to entertainment.
  */
 export function classifyDomain(
   meta: { title: string; categories: string[]; tags: string[]; description: string; chapterTitles: string[] },
@@ -169,10 +208,11 @@ export function classifyDomain(
   for (const d of DOMAINS) {
     const rubric = DOMAIN_RUBRICS[d];
     const keywords = new Set(rubric.keywords);
-    const category = meta.categories.some((c) => rubric.categories.includes(c)) ? 4 : 0;
-    const metaHits = metaTokens.filter((t) => keywords.has(t)).length;
+    const matched = meta.categories.filter((c) => rubric.categories.includes(c));
+    const category = matched.length === 0 ? 0 : matched.some((c) => STRONG_CATEGORIES.has(c)) ? 8 : 3;
+    const metaHits = Math.min(4, metaTokens.filter((t) => keywords.has(t)).length);
     const bodyRate = bodyTokens.length ? (bodyTokens.filter((t) => keywords.has(t)).length * 1000) / bodyTokens.length : 0;
-    const score = category + metaHits * 1.5 + bodyRate;
+    const score = category + metaHits * 1.5 + Math.min(6, bodyRate);
     if (score > bestScore) {
       bestScore = score;
       domain = d;
@@ -355,6 +395,7 @@ export interface Pass1Input {
   cues: CaptionCue[] | null;
   context?: VideoContext;
   domainOverride?: Domain | null;
+  taxonomy?: Taxonomy; // Already decided (Gemini or classifyDomain); otherwise classified here
   cutDuration?: CutDurationSetting;
   topN: number; // Minimum number of recommended clips (TOP_N_CLIPS)
 }
@@ -376,7 +417,7 @@ export function buildPass1Analysis(input: Pass1Input): Pass1Result {
   const transcript = cueText(cues, 0, Infinity);
   const chapterTitles = chapters.map((c) => c.title);
 
-  const taxonomy = classifyDomain(
+  const taxonomy = input.taxonomy ?? classifyDomain(
     {
       title: input.title,
       categories: context?.categories ?? [],
@@ -386,7 +427,7 @@ export function buildPass1Analysis(input: Pass1Input): Pass1Result {
     },
     transcript
   );
-  if (input.domainOverride) {
+  if (input.domainOverride && !input.taxonomy) {
     taxonomy.domain = input.domainOverride;
     taxonomy.overridden = true;
   }
@@ -425,19 +466,21 @@ export function buildPass1Analysis(input: Pass1Input): Pass1Result {
   // With a transcript, cut parts at finished thoughts instead of every N seconds (Full Chapter keeps the chapter).
   const sentences = cues ? buildSentences(cues) : [];
   const cutDuration = input.cutDuration ?? 40;
-  const fitted = sentences.length > 0 && cutDuration !== "full";
+  // Moments (goals, clutch plays) keep their peak window: only topic parts are re-cut at thoughts.
+  const fitted = sentences.length > 0 && cutDuration !== "full" && DOMAIN_RUBRICS[taxonomy.domain].mode === "topic";
   const candidates = fitted ? fitToThoughts(input, sentences, cutDuration) : input.clips;
 
   const weights = DOMAIN_RUBRICS[taxonomy.domain].weights;
   const clips = candidates.map((clip) => ({
     ...clip,
-    ...scoreCandidate(clip, {
+    // Gemini watched the video to find (and score) these moments; the transcript signals can't judge a goal.
+    ...(clip.source === "moments" ? { clipScore: clip.clipScore, reason: clip.reason } : scoreCandidate(clip, {
       cues,
       sentences,
       topicKeywords: clip.chapterIndex ? chapterKeywords[clip.chapterIndex - 1] ?? videoKeywords : videoKeywords,
       heatmap: context?.heatmap ?? [],
       weights,
-    }),
+    })),
   }));
 
   // Snap before picking so the overlap check sees the final ranges. Fitted parts already end on a thought.

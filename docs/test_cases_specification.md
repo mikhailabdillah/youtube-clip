@@ -230,3 +230,17 @@ IDs in parentheses are the v2.2 brief's own TC numbers. v2.2 TC-01 = TC-01 here,
 * **Input:** (a) Gemini segments with an overlap, a negative start, an end past the clip, a non-numeric time, a blank text, and one 14-word segment; (b) `RenderService` with no subtitle track, Gemini enabled and a transcription that fails.
 * **Expected:** (a) cues sorted, clamped to `0..clipDuration`, overlaps trimmed, blanks/bad times dropped, the 14-word segment split into two 7-word cues sharing its time by character count. (b) the job log says `Gemini will transcribe each clip`, then `could not transcribe this clip`, and the clip still renders.
 * **Live check (2026-11-26, Docker):** 40s clip of `bWp6V92qLxE` with captions requested in `ja` (no track): transcribed in 4s, burned-in Indonesian/English captions match the video's own on-screen text; H.264 High yuv420p 1080x1920 + AAC; plays in the browser.
+
+### TC-24: Auto Domain Ignores Money Words Said in Passing
+* **Input:** (a) "Persija vs Persib 2-1 Highlights", category Sports, commentary plus 3 mentions of a transfer fee; (b) "Elden Ring blind run", Gaming, English speech with "main"; (c) "Ngobrol santai", People & Blogs, tag podcast, talk about salary; (d) an investing podcast; (e) a News & Politics video about a law.
+* **Expected:** (a) `sports`, (b) `games`, (c) `podcast_talk`, (d) `finance`, (e) `news`.
+* **Regression:** before 2026-11-26 (a) and (c) were `finance`.
+
+### TC-25: Gemini Moments Are Validated and Windowed
+* **Input:** moments with a duplicate within 20s, a score of 150, a label with a newline, a time past the end, an unparsable time and a blank label; video 3000s; sports window.
+* **Expected:** two moments (kick-off at 5s clamped to 100, the goal at 1390s keeping the higher-scored duplicate), clips `0–25` and `1375–1410`, `source: "moments"`, label as `chapterTitle`.
+
+### TC-26: Sports and Games Use Moments, Never Chapters
+* **Input:** heatmap-tier video (peak at 300s), Gemini faked: (a) domain sports + two moments; (b) domain sports, moments fail; (c) override `games`.
+* **Expected:** (a) `source: "moments"`, Gemini summary, `scoredBy: "gemini"`, clips `105–140` and `285–320` ranked in time order, no chapter or refinement call; (b) the heatmap peak re-cut to `285–320`, no chapters; (c) `288–313`, no domain call.
+* **Live check (2026-11-26):** `KreUik6uD50` (Persija vs Persib extended highlights, 16 min) → Auto · Sports; Gemini: 3 goals (41', 81', 90+4') plus saves, each 35s; with Gemini overloaded (503) the 2 heatmap peaks, both goals. `GCWkjdE8TQw` (10 min Valorant) → Auto · games, 8 "ACE" moments of 25s.
