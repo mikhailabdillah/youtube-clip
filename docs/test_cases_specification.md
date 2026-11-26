@@ -251,8 +251,8 @@ IDs in parentheses are the v2.2 brief's own TC numbers. v2.2 TC-01 = TC-01 here,
 
 ### TC-28: Hook Validated at the Render Boundary and Played First
 * **Input:** hooks outside the clip, non-numeric (`"1;rm"`, `"[v]x"`) and 40s long; `buildVideoFilterArgs` with a hook.
-* **Expected:** hooks clamped into the clip and rounded out to whole seconds, or removed; the filter graph trims `start=17:end=25` from the finished `[v]`/`[0:a:0]` and concatenates hook + clip into `[vo][ao]`.
-* **Live check (2026-11-26):** `9jFxIQ7AWcA` (Valorant funny moments, 15 min, English subs) → Auto · games, 9 moments of 52–74s (30s for the last, at the video end) with 4–7s Gemini hooks. Rendered "Clutch Ace" (53s + 6s hook) = 59.0s MP4; output frame at 1s vs 27s (hook start + 1s inside the clip) PSNR 44.9 dB, vs the clip's own 1s frame 15.9 dB.
+* **Expected:** hooks clamped into the clip and rounded out to whole seconds, or removed; the filter graph trims `start=17:end=25` from the finished `[v]`/`[0:a:0]` and concatenates hook + 0.5s `smptehdbars` (output size; `1280x720` for `original` from a 1281x720 source) with a 1 kHz `sine` + clip into `[vo][ao]`.
+* **Live check (2026-11-26):** `9jFxIQ7AWcA` (Valorant funny moments, 15 min, English subs) → Auto · games, 9 moments of 52–74s (30s for the last, at the video end) with 4–7s Gemini hooks. Rendered "Clutch Ace" (53s + 6s hook) = 59.0s MP4 (59.5s with the color-bars transition: bars at 6.0–6.5s, 1 kHz band −24 dB there vs −47 dB in the clip); output frame at 1s vs 27s (hook start + 1s inside the clip) PSNR 44.9 dB, vs the clip's own 1s frame 15.9 dB.
 
 ### TC-20a: Cut Tail
 * **Input:** `cutAfter(end, nextStart, hardEnd)`.

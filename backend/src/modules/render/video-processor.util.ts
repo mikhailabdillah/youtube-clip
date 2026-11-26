@@ -33,10 +33,15 @@ export type RenderStage = "queued" | "downloading" | "transcribing" | "encoding"
  * the final frame, so in blur_bg they cover both the blurred background and the foreground.
  *
  * `hook` (seconds from the clip start, needs an audio stream): that range is played first as a preview,
- * then the whole clip. It is cut from the finished frames, so it carries the same layout and captions.
- * The caller maps the audio itself only when there is no hook.
+ * then a TV color-bars card with a 1 kHz beep (HOOK_TRANSITION_SECONDS), then the whole clip. The hook is
+ * cut from the finished frames, so it carries the same layout and captions. `frame` is the source size
+ * (the bars must match the output size). The caller maps the audio itself only when there is no hook.
  */
-export function buildVideoFilterArgs(cropMode: CropMode, assFileName?: string, hook?: { start: number; end: number }): string[] {
+export function buildVideoFilterArgs(
+  cropMode: CropMode,
+  assFileName?: string,
+  hook?: { start: number; end: number; frame: { width: number; height: number } }
+): string[] {
   const captions = assFileName ? `,ass=${assFileName}` : "";
   if (cropMode === "blur_bg") {
     // 9:16 mobile canvas: full uncropped video centered with blurred background.
@@ -45,7 +50,7 @@ export function buildVideoFilterArgs(cropMode: CropMode, assFileName?: string, h
       "[0:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,scale=1080:1920[bg];" +
       "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg];" +
       `[bg][fg]overlay=(W-w)/2:(H-h)/2${captions}[v]`;
-    return hook ? withHook(filterComplex, hook) : ["-filter_complex", filterComplex, "-map", "[v]"];
+    return hook ? withHook(filterComplex, hook, "1080x1920") : ["-filter_complex", filterComplex, "-map", "[v]"];
   }
   const vf =
     cropMode === "pad_black"
@@ -56,18 +61,29 @@ export function buildVideoFilterArgs(cropMode: CropMode, assFileName?: string, h
           "crop=ih*(9/16):ih:(iw-ow)/2:0,scale=1080:1920:flags=lanczos"
         : // "original": keep source aspect ratio, only force even dimensions for H.264
           "scale=trunc(iw/2)*2:trunc(ih/2)*2";
-  return hook ? withHook(`[0:v]${vf}${captions}[v]`, hook) : ["-vf", vf + captions, "-map", "0:v:0"];
+  if (!hook) return ["-vf", vf + captions, "-map", "0:v:0"];
+  const even = (n: number) => n - (n % 2);
+  const size = cropMode === "original" ? `${even(hook.frame.width)}x${even(hook.frame.height)}` : "1080x1920";
+  return withHook(`[0:v]${vf}${captions}[v]`, hook, size);
 }
 
-/** Appends hook + full clip concatenation to a graph whose final video label is [v]. */
-function withHook(graph: string, hook: { start: number; end: number }): string[] {
+/** Color-bars card between the hook and the clip, like a TV channel switch. */
+export const HOOK_TRANSITION_SECONDS = 0.5;
+
+/** Appends hook -> color bars + beep -> full clip to a graph whose final video label is [v]. */
+function withHook(graph: string, hook: { start: number; end: number }, size: string): string[] {
   const t = `start=${hook.start}:end=${hook.end}`;
+  const d = HOOK_TRANSITION_SECONDS;
+  // One sample rate/layout for all three audio segments, so concat never has to guess.
+  const audioFormat = "aformat=sample_rates=48000:channel_layouts=stereo";
   return [
     "-filter_complex",
     graph +
-      `;[v]setpts=PTS-STARTPTS,split[vh][vm];[vh]trim=${t},setpts=PTS-STARTPTS[hv]` +
-      `;[0:a:0]asetpts=PTS-STARTPTS,asplit[ah][am];[ah]atrim=${t},asetpts=PTS-STARTPTS[ha]` +
-      ";[hv][ha][vm][am]concat=n=2:v=1:a=1[vo][ao]",
+      `;[v]setpts=PTS-STARTPTS,setsar=1,split[vh][vm];[vh]trim=${t},setpts=PTS-STARTPTS[hv]` +
+      `;smptehdbars=size=${size}:rate=30:duration=${d},setsar=1[bars]` +
+      `;[0:a:0]asetpts=PTS-STARTPTS,${audioFormat},asplit[ah][am];[ah]atrim=${t},asetpts=PTS-STARTPTS[ha]` +
+      `;sine=frequency=1000:sample_rate=48000:duration=${d},${audioFormat}[beep]` +
+      ";[hv][ha][bars][beep][vm][am]concat=n=3:v=1:a=1[vo][ao]",
     "-map", "[vo]",
     "-map", "[ao]",
   ];
