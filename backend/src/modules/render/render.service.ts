@@ -1,5 +1,8 @@
 import { basename } from "node:path";
 import { config, type CropMode } from "../../common/config/config.js";
+import { defaultCaptionStyleFor } from "../captions/caption-builder.util.js";
+import type { CaptionsService } from "../captions/captions.service.js";
+import type { CaptionStyleOptions } from "../captions/captions.types.js";
 import type { DetectionService } from "../detection/detection.service.js";
 import type { ClipCandidate, DetectionOptions, DetectionSource } from "../detection/detection.types.js";
 import type { ProgressCallback } from "../jobs/jobs.types.js";
@@ -8,7 +11,7 @@ import type { ProcessedVideoResult, VideoClipMeta } from "../library/library.typ
 import { resolveInput } from "../youtube/youtube-url.util.js";
 import type { YoutubeDlService } from "../youtube/youtube-dl.service.js";
 import type { ProcessDto } from "./dto/render.dto.js";
-import type { VideoProcessorService } from "./video-processor.service.js";
+import type { ClipCaptions, VideoProcessorService } from "./video-processor.service.js";
 
 export interface ProcessOptions extends DetectionOptions {
   cropMode?: CropMode;
@@ -20,8 +23,29 @@ export class RenderService {
     private readonly videoProcessor: VideoProcessorService,
     private readonly library: LibraryService,
     private readonly detection: DetectionService,
-    private readonly youtubeDl: YoutubeDlService
+    private readonly youtubeDl: YoutubeDlService,
+    private readonly captionsService: CaptionsService
   ) {}
+
+  /** Loads the caption track once per batch. No track or no libass -> null + a log line, never a failure. */
+  private async loadCaptions(
+    videoUrl: string,
+    style: CaptionStyleOptions,
+    onProgress?: ProgressCallback
+  ): Promise<ClipCaptions | undefined> {
+    if (!style.enabled) return undefined;
+    const skip = (reason: string) => {
+      console.warn(`[render] ${reason}`);
+      onProgress?.({ stage: "rendering", message: reason, progressPercent: 10 });
+      return undefined;
+    };
+    if (!(await this.videoProcessor.hasLibass())) {
+      return skip("Captions skipped: this ffmpeg build has no libass (ass filter). Rendering without captions.");
+    }
+    const cues = await this.captionsService.getCues(videoUrl, style.language);
+    if (!cues) return skip(`No "${style.language}" subtitles for this video. Rendering without captions.`);
+    return { cues, style };
+  }
 
   /** Renders the selected candidates into MP4s. */
   async renderSelectedClips(
@@ -29,7 +53,8 @@ export class RenderService {
     title: string,
     clipsToRender: ClipCandidate[],
     cropModeOverride?: CropMode,
-    onProgress?: ProgressCallback
+    onProgress?: ProgressCallback,
+    captionStyle: CaptionStyleOptions = defaultCaptionStyleFor()
   ): Promise<ProcessedVideoResult> {
     const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
 
@@ -42,6 +67,7 @@ export class RenderService {
       details: { title, clipsCount: clipsToRender.length, source },
     });
 
+    const captions = await this.loadCaptions(videoUrl, captionStyle, onProgress);
     const renderedClips: VideoClipMeta[] = [];
     const failures: string[] = [];
 
@@ -65,7 +91,8 @@ export class RenderService {
             message: `${name}: ${stageText[stage].text}...`,
             progressPercent: pct(stageText[stage].at),
             details: { currentRank: clip.rank, total: n, renderStage: stage },
-          })
+          }),
+          captions
         );
       } catch (err) {
         failures.push(`Clip ${i + 1}: ${(err as Error).message}`);
@@ -160,7 +187,14 @@ export class RenderService {
     }
 
     const clipsToRender = detection.clips.slice(0, options.topNClips ?? config.topNClips);
-    return this.renderSelectedClips(videoId, detection.title, clipsToRender, options.cropMode, onProgress);
+    return this.renderSelectedClips(
+      videoId,
+      detection.title,
+      clipsToRender,
+      options.cropMode,
+      onProgress,
+      defaultCaptionStyleFor(detection.context?.captionLanguages)
+    );
   }
 
   /** POST /api/process: resolve a video or channel input, then detect + render its top clips. */

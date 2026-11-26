@@ -1,0 +1,362 @@
+import { formatSeconds } from "../../common/utils/time.util.js";
+import type { CaptionCue } from "../captions/captions.types.js";
+import { MIN_PART_DURATION_SECONDS } from "../detection/clip-builder.util.js";
+import type { ChapterSegment, ClipCandidate, HeatmapSegment, VideoContext } from "../detection/detection.types.js";
+import type { ChapterSummary, Domain, ScoreWeights, Taxonomy } from "./analysis.types.js";
+import { DOMAINS } from "./analysis.types.js";
+
+// English + Indonesian filler words (the main audience); everything else counts as a keyword candidate.
+const STOPWORDS = new Set(
+  `the and but for with from that this these those you your yours they them their there here what which who whom
+  when where why how are was were been being have has had does did will would can could should just like really very
+  yeah okay oke not yes about into out over more most some any all also than too get got going gonna know think want
+  one two thing things lot because then its it's i'm don't that's we're you're dan yang di ke dari ini itu aku gue gua
+  lo lu kamu kita kami dia mereka ada tidak nggak gak enggak aja juga sih kan nah jadi tapi kalau kalo udah sudah belum
+  bisa mau buat untuk dengan atau karena terus lagi akan pada dalam seperti sama saya anda apa siapa mana gimana kenapa
+  banget dong deh loh tuh nih eee emang memang kayak gitu gini begitu begini punya bilang tahu tau ya oh eh ah hmm
+  harus banyak lebih sekarang kayaknya mungkin berapa nanti soalnya misalnya pokoknya tahun doang cuma cuman iya`.split(/\s+/)
+);
+
+export function tokenize(text: string): string[] {
+  return text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+/** Most frequent non-filler words (>= 3 letters, not pure numbers). */
+export function extractKeywords(text: string, n = 5): string[] {
+  const counts = new Map<string, number>();
+  for (const t of tokenize(text)) {
+    if (t.length < 3 || STOPWORDS.has(t) || /^\d+$/.test(t)) continue;
+    counts.set(t, (counts.get(t) ?? 0) + 1);
+  }
+  return [...counts]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, n)
+    .map(([w]) => w);
+}
+
+/** Spoken text of the cues overlapping [start, end]. */
+export function cueText(cues: CaptionCue[] | null, start: number, end: number): string {
+  if (!cues) return "";
+  return cues
+    .filter((c) => c.end > start && c.start < end)
+    .map((c) => c.text.replace(/\n/g, " "))
+    .join(" ");
+}
+
+/**
+ * Extractive summary: the two sentences (or ~25-word windows, since auto-captions often lack
+ * punctuation) with the highest keyword density, kept in spoken order.
+ */
+export function summarizeText(text: string, maxChars = 240): string {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return "";
+  const keywords = new Set(extractKeywords(text, 8));
+  const sentences = text.split(/(?<=[.!?])\s+/).filter((s) => s.split(/\s+/).length >= 5);
+  const units =
+    sentences.length >= 3
+      ? sentences
+      : Array.from({ length: Math.ceil(words.length / 25) }, (_, i) => words.slice(i * 25, i * 25 + 25).join(" "));
+  const best = units
+    .map((u, i) => {
+      const tokens = tokenize(u);
+      return { u: u.trim(), i, s: tokens.filter((t) => keywords.has(t)).length / Math.sqrt(tokens.length || 1) };
+    })
+    .sort((a, b) => b.s - a.s)
+    .slice(0, 2)
+    .sort((a, b) => a.i - b.i)
+    .map((x) => x.u)
+    .join(" ");
+  return best.length > maxChars ? `${best.slice(0, maxChars - 1).trimEnd()}…` : best;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Domain taxonomy (FR-3.3): controlled domains, how to detect them, and how to score clips in them.
+// ---------------------------------------------------------------------------------------------
+
+export const DOMAIN_RUBRICS: Record<
+  Domain,
+  { categories: string[]; keywords: string[]; weights: ScoreWeights; ontology: string }
+> = {
+  sports: {
+    categories: ["Sports"],
+    keywords: `match goal goals score team player players league coach win wins final championship season tournament
+      sepak bola gol pertandingan tim pemain liga juara pelatih`.split(/\s+/),
+    weights: { speech: 15, boundary: 15, topic: 25, heat: 45 },
+    ontology: "Entities: teams, players, scores, match events. Best clips: goals, decisive plays, crowd or commentator reactions.",
+  },
+  games: {
+    categories: ["Gaming"],
+    keywords: `game games gaming gameplay level boss rank ranked stream match kill clutch build minecraft valorant fortnite
+      roblox mobile legends mabar push rank main`.split(/\s+/),
+    weights: { speech: 15, boundary: 15, topic: 20, heat: 50 },
+    ontology: "Entities: games, players, ranks, in-game events. Best clips: clutch moments, fails, funny reactions, big wins.",
+  },
+  finance: {
+    categories: [],
+    keywords: `stock stocks market invest investing investment investor crypto bitcoin dividend portfolio trading trader
+      money income salary debt loan interest inflation tax savings budget saham uang gaji investasi tabungan utang
+      cicilan reksadana kripto bunga dividen pajak nabung duit modal bisnis keuangan juta ribu miliar pinjaman`.split(/\s+/),
+    weights: { speech: 25, boundary: 30, topic: 35, heat: 10 },
+    ontology:
+      "Entities: tickers, assets, amounts, rates, people's financial situations. Best clips: one clear question and answer, concrete advice, numbers stated by the speaker. Never invent figures.",
+  },
+  tech: {
+    categories: ["Science & Technology"],
+    keywords: `code coding software api app apps model server data programming developer typescript javascript python
+      chip phone laptop computer cloud database startup product feature aplikasi teknologi`.split(/\s+/),
+    weights: { speech: 25, boundary: 30, topic: 35, heat: 10 },
+    ontology: "Entities: products, tools, companies, technical concepts. Best clips: a single concept explained end to end, a demo result, a strong opinion.",
+  },
+  podcast_talk: {
+    categories: ["People & Blogs", "News & Politics"],
+    keywords: `podcast episode guest interview story conversation talk opinion ngobrol cerita obrolan bincang tamu`.split(/\s+/),
+    weights: { speech: 30, boundary: 35, topic: 25, heat: 10 },
+    ontology: "Entities: hosts, guests, stories, opinions. Best clips: a complete story or hot take with a clean ending.",
+  },
+  education: {
+    categories: ["Education", "Howto & Style"],
+    keywords: `learn learning lesson explain tutorial course study student teacher guide tips belajar materi cara
+      mahasiswa sekolah kuliah pelajaran`.split(/\s+/),
+    weights: { speech: 25, boundary: 35, topic: 30, heat: 10 },
+    ontology: "Entities: concepts, steps, examples. Best clips: one idea or step explained completely.",
+  },
+  entertainment: {
+    categories: ["Entertainment", "Comedy", "Music", "Film & Animation", "Pets & Animals", "Travel & Events"],
+    keywords: `funny prank react reaction music song movie film vlog challenge comedy lucu lagu`.split(/\s+/),
+    weights: { speech: 20, boundary: 20, topic: 20, heat: 40 },
+    ontology: "Entities: people, bits, reactions. Best clips: punchlines, reactions, surprising moments.",
+  },
+};
+
+/**
+ * Picks the domain with the strongest evidence: YouTube category, keyword hits in the title/tags/chapter
+ * titles, and keyword density in the transcript (hits per 1,000 words). Defaults to entertainment.
+ */
+export function classifyDomain(
+  meta: { title: string; categories: string[]; tags: string[]; description: string; chapterTitles: string[] },
+  transcript: string
+): Taxonomy {
+  const metaTokens = tokenize([meta.title, ...meta.tags, ...meta.chapterTitles].join(" "));
+  const bodyTokens = tokenize(transcript || meta.description);
+  let domain: Domain = "entertainment";
+  let bestScore = 0;
+  for (const d of DOMAINS) {
+    const rubric = DOMAIN_RUBRICS[d];
+    const keywords = new Set(rubric.keywords);
+    const category = meta.categories.some((c) => rubric.categories.includes(c)) ? 4 : 0;
+    const metaHits = metaTokens.filter((t) => keywords.has(t)).length;
+    const bodyRate = bodyTokens.length ? (bodyTokens.filter((t) => keywords.has(t)).length * 1000) / bodyTokens.length : 0;
+    const score = category + metaHits * 1.5 + bodyRate;
+    if (score > bestScore) {
+      bestScore = score;
+      domain = d;
+    }
+  }
+  const subTopic = extractKeywords([meta.title, ...meta.chapterTitles].join(" "), 3)
+    .map((w) => w[0].toUpperCase() + w.slice(1))
+    .join(" ");
+  return { domain, subTopic: subTopic || meta.categories[0] || "", overridden: false };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pass 1 scoring (FR-3.2): deterministic 0-100 score per candidate window.
+// ---------------------------------------------------------------------------------------------
+
+const SENTENCE_END = /[.!?…]["')\]]?$/;
+
+/** True when speech pauses after cue i: sentence punctuation, a >= 0.3s gap, or the last cue. */
+function pausesAfter(cues: CaptionCue[], i: number): boolean {
+  const next = cues[i + 1];
+  return SENTENCE_END.test(cues[i].text) || !next || next.start - cues[i].end >= 0.3;
+}
+
+/** [start, end] the clip must stay inside: its chapter, or the whole video for heatmap/chat peaks. */
+export function parentBounds(clip: ClipCandidate, videoDuration: number): [number, number] {
+  const end = videoDuration > 0 ? videoDuration : clip.clipEnd;
+  return clip.source === "chapters"
+    ? [Math.max(0, Math.floor(clip.rawStart)), Math.min(end, Math.ceil(clip.rawEnd))]
+    : [0, end];
+}
+
+export function withRange(clip: ClipCandidate, clipStart: number, clipEnd: number): ClipCandidate {
+  return {
+    ...clip,
+    clipStart,
+    clipEnd,
+    duration: clipEnd - clipStart,
+    formattedRange: `${formatSeconds(clipStart)} - ${formatSeconds(clipEnd)}`,
+  };
+}
+
+export function scoreCandidate(
+  clip: ClipCandidate,
+  ctx: { cues: CaptionCue[] | null; topicKeywords: string[]; heatmap: HeatmapSegment[]; weights: ScoreWeights }
+): { clipScore: number; reason: string } {
+  const signals: Array<[weight: number, value: number]> = [];
+  const reasons: string[] = [];
+  const { cues, weights } = ctx;
+
+  if (cues && cues.length > 0) {
+    const inWindow = cues.filter((c) => c.end > clip.clipStart && c.start < clip.clipEnd);
+    const tokens = tokenize(inWindow.map((c) => c.text).join(" "));
+    const speech = Math.min(1, tokens.length / Math.max(1, clip.clipEnd - clip.clipStart) / 2.5);
+
+    // A clean edge either falls between cues or right after a pause/sentence end.
+    const straddles = (t: number) => cues.some((c) => c.start < t - 0.25 && c.end > t + 0.25);
+    const startOk =
+      !straddles(clip.clipStart) ||
+      cues.some((c, i) => Math.abs(c.start - clip.clipStart) <= 1 && (i === 0 || pausesAfter(cues, i - 1)));
+    const endOk =
+      !straddles(clip.clipEnd) || cues.some((c, i) => Math.abs(c.end - clip.clipEnd) <= 1 && pausesAfter(cues, i));
+
+    const tokenSet = new Set(tokens);
+    const matched = ctx.topicKeywords.filter((k) => tokenSet.has(k));
+    const topic = ctx.topicKeywords.length ? matched.length / ctx.topicKeywords.length : 0;
+
+    signals.push([weights.speech, speech], [weights.boundary, (Number(startOk) + Number(endOk)) / 2], [weights.topic, topic]);
+    if (matched.length) reasons.push(`Topic: ${matched.slice(0, 3).join(", ")}`);
+    if (endOk) reasons.push("Clean sentence finish");
+    if (speech >= 0.8) reasons.push("Dense speech");
+  }
+
+  const heat =
+    clip.source !== "chapters"
+      ? clip.hypeScore
+      : ctx.heatmap.length
+        ? Math.max(0, ...ctx.heatmap.filter((h) => h.end_time > clip.clipStart && h.start_time < clip.clipEnd).map((h) => h.value))
+        : undefined;
+  if (heat !== undefined) {
+    signals.push([weights.heat, heat]);
+    if (heat >= 0.7) reasons.push(clip.source === "live_chat" ? "Chat spike" : "Replay peak");
+  }
+
+  const totalWeight = signals.reduce((sum, [w]) => sum + w, 0);
+  // No transcript and no heat data: nothing to rank on, every candidate ties at 50.
+  const clipScore = totalWeight
+    ? Math.round((100 * signals.reduce((sum, [w, v]) => sum + w * v, 0)) / totalWeight)
+    : 50;
+  return {
+    clipScore: Math.min(100, Math.max(0, clipScore)),
+    reason: reasons.join(" • ") || (cues ? "Few transcript signals" : "No transcript available"),
+  };
+}
+
+/** Moves each edge to the nearest subtitle pause within `maxShift` seconds, never outside `bounds`. */
+export function snapToPauses(
+  clip: ClipCandidate,
+  cues: CaptionCue[] | null,
+  [lo, hi]: [number, number],
+  maxShift = 2
+): ClipCandidate {
+  if (!cues || cues.length === 0) return clip;
+  const nearest = (points: number[], t: number) =>
+    points.filter((p) => Math.abs(p - t) <= maxShift).sort((a, b) => Math.abs(a - t) - Math.abs(b - t))[0];
+  const starts = cues.filter((_, i) => i === 0 || pausesAfter(cues, i - 1)).map((c) => c.start);
+  const ends = cues.filter((_, i) => pausesAfter(cues, i)).map((c) => c.end);
+  const s = nearest(starts, clip.clipStart);
+  const e = nearest(ends, clip.clipEnd);
+  // Whole seconds: the slice download (--download-sections) and caption rebasing both use these values.
+  const clipStart = Math.max(lo, s === undefined ? clip.clipStart : Math.floor(s));
+  const clipEnd = Math.min(hi, e === undefined ? clip.clipEnd : Math.ceil(e));
+  return clipEnd - clipStart >= MIN_PART_DURATION_SECONDS ? withRange(clip, clipStart, clipEnd) : clip;
+}
+
+/** Highest clipScore first, skipping clips that overlap an already-picked one; re-ranked 1..n. */
+export function pickRecommended(clips: ClipCandidate[], n: number): ClipCandidate[] {
+  const sorted = [...clips].sort((a, b) => (b.clipScore ?? 0) - (a.clipScore ?? 0) || a.clipStart - b.clipStart);
+  const picked: ClipCandidate[] = [];
+  for (const c of sorted) {
+    if (picked.length >= n) break;
+    if (picked.some((p) => c.clipStart < p.clipEnd && p.clipStart < c.clipEnd)) continue;
+    picked.push(c);
+  }
+  return picked.map((c, i) => ({ ...c, rank: i + 1 }));
+}
+
+export interface Pass1Input {
+  title: string;
+  duration: number;
+  chapters?: ChapterSegment[];
+  clips: ClipCandidate[];
+  cues: CaptionCue[] | null;
+  context?: VideoContext;
+  domainOverride?: Domain | null;
+  topN: number;
+}
+
+export interface Pass1Result {
+  taxonomy: Taxonomy;
+  videoSummary: string;
+  chapterSummaries: ChapterSummary[];
+  clips: ClipCandidate[]; // every candidate, scored
+  recommendedClips: ClipCandidate[];
+  videoKeywords: string[];
+  chapterKeywords: string[][];
+}
+
+/** Summarize every chapter first, then score every candidate against its chapter (FR-3.1, FR-3.2 Pass 1). */
+export function buildPass1Analysis(input: Pass1Input): Pass1Result {
+  const { cues, context } = input;
+  const chapters = input.chapters ?? [];
+  const transcript = cueText(cues, 0, Infinity);
+  const chapterTitles = chapters.map((c) => c.title);
+
+  const taxonomy = classifyDomain(
+    {
+      title: input.title,
+      categories: context?.categories ?? [],
+      tags: context?.tags ?? [],
+      description: context?.description ?? "",
+      chapterTitles,
+    },
+    transcript
+  );
+  if (input.domainOverride) {
+    taxonomy.domain = input.domainOverride;
+    taxonomy.overridden = true;
+  }
+
+  const chapterTexts = chapters.map((c) => cueText(cues, c.start_time, c.end_time));
+  const chapterKeywords = chapters.map((c, i) => [
+    ...new Set([...extractKeywords(c.title, 3), ...extractKeywords(chapterTexts[i], 5)]),
+  ].slice(0, 6));
+  const videoKeywords = extractKeywords(transcript || [input.title, ...chapterTitles].join(" "), 8);
+
+  const chapterSummaries: ChapterSummary[] = chapters.map((c, i) => {
+    const start = Math.max(0, Math.floor(c.start_time));
+    const end = Math.ceil(c.end_time);
+    return {
+      chapterIndex: i + 1,
+      title: c.title,
+      formattedRange: `${formatSeconds(start)} - ${formatSeconds(end)}`,
+      durationSeconds: end - start,
+      summary: summarizeText(chapterTexts[i]) || "No transcript for this chapter.",
+    };
+  });
+
+  const more = chapters.length > 3 ? "…" : "";
+  const videoSummary = transcript
+    ? `${chapters.length ? `${chapters.length} chapters. ` : ""}Topics: ${videoKeywords.slice(0, 5).join(", ")}. ${summarizeText(transcript, 200)}`
+    : chapters.length
+      ? `${chapters.length} chapters: ${chapterTitles.slice(0, 3).join("; ")}${more}`
+      : input.title;
+
+  const weights = DOMAIN_RUBRICS[taxonomy.domain].weights;
+  const clips = input.clips.map((clip) => ({
+    ...clip,
+    ...scoreCandidate(clip, {
+      cues,
+      topicKeywords: clip.chapterIndex ? chapterKeywords[clip.chapterIndex - 1] ?? videoKeywords : videoKeywords,
+      heatmap: context?.heatmap ?? [],
+      weights,
+    }),
+  }));
+
+  // Snap before picking so the overlap check sees the final ranges.
+  const recommendedClips = pickRecommended(
+    clips.map((c) => snapToPauses(c, cues, parentBounds(c, input.duration))),
+    input.topN
+  );
+
+  return { taxonomy, videoSummary, chapterSummaries, clips, recommendedClips, videoKeywords, chapterKeywords };
+}

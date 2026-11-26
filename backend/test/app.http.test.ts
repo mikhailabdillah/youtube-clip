@@ -19,23 +19,30 @@ after(() => close());
 const post = (path: string, body: unknown) =>
   fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-test("POST /api/inspect rejects non-YouTube input as 200 + message (UI contract)", async () => {
-  const res = await post("/api/inspect", { url: "--exec=whoami" });
+test("POST /api/v1/videos/analyze rejects non-YouTube input as 200 + message (UI contract)", async () => {
+  const res = await post("/api/v1/videos/analyze", { url: "--exec=whoami", cutDurationSeconds: 40 });
   assert.strictEqual(res.status, 200);
   const data = await res.json();
   assert.strictEqual(data.source, "none");
   assert.strictEqual(data.message, "Invalid YouTube URL or video ID");
+  assert.deepStrictEqual(data.recommendedClips, []);
+  assert.deepStrictEqual(data.chapterSummaries, []);
 });
 
-test("POST /api/inspect without url is a 400 from the exception filter", async () => {
-  const res = await post("/api/inspect", {});
+test("POST /api/v1/videos/analyze without url is a 400 from the exception filter", async () => {
+  const res = await post("/api/v1/videos/analyze", {});
   assert.strictEqual(res.status, 400);
-  assert.deepStrictEqual(await res.json(), { error: "Missing required 'url' or 'input' parameter" });
+  assert.deepStrictEqual(await res.json(), { error: "Missing required 'url' field" });
 });
 
-test("POST /api/render validates videoId and clip ranges", async () => {
-  assert.strictEqual((await post("/api/render", { videoId: "../../x", clips: [{}] })).status, 400);
-  const bad = await post("/api/render", { videoId: "dQw4w9WgXcQ", clips: [{ clipStart: 10, clipEnd: 5 }] });
+test("pre-v1 /api/inspect and /api/render are gone", async () => {
+  assert.strictEqual((await post("/api/inspect", { url: "dQw4w9WgXcQ" })).status, 404);
+  assert.strictEqual((await post("/api/render", { videoId: "dQw4w9WgXcQ", clips: [] })).status, 404);
+});
+
+test("POST /api/v1/clips/render validates videoId and clip ranges", async () => {
+  assert.strictEqual((await post("/api/v1/clips/render", { videoId: "../../x", clips: [{}] })).status, 400);
+  const bad = await post("/api/v1/clips/render", { videoId: "dQw4w9WgXcQ", clips: [{ clipStart: 10, clipEnd: 5 }] });
   assert.strictEqual(bad.status, 400);
   assert.deepStrictEqual(await bad.json(), { error: "Invalid clip time range" });
 });

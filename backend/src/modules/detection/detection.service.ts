@@ -5,8 +5,15 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { getYtDlpAntiBlockArgs } from "../../common/config/config.js";
 import { execFileAsync } from "../../common/utils/exec.util.js";
+import { listCaptionLanguages } from "../captions/caption-builder.util.js";
 import { buildClipsFromChapters, findTopHypePeaks } from "./clip-builder.util.js";
-import type { ChapterSegment, DetectionOptions, DetectionResult, HeatmapSegment } from "./detection.types.js";
+import type {
+  ChapterSegment,
+  DetectionOptions,
+  DetectionResult,
+  HeatmapSegment,
+  VideoContext,
+} from "./detection.types.js";
 
 /** Tiered segment detection (chapters -> heatmap -> live chat -> empty) with a 15-minute preview cache. */
 export class DetectionService {
@@ -32,8 +39,19 @@ export class DetectionService {
       videoUrl,
     ];
     const { stdout } = await execFileAsync("yt-dlp", args, { maxBuffer: 1024 * 1024 * 50 });
-    const { id, title, duration, chapters, heatmap } = JSON.parse(stdout);
-    return { id, title, duration, chapters, heatmap };
+    const m = JSON.parse(stdout);
+    // Keep only what we use: the full dump (formats, every auto-translated caption URL) is megabytes.
+    return {
+      id: m.id,
+      title: m.title,
+      duration: m.duration,
+      chapters: m.chapters,
+      heatmap: m.heatmap,
+      categories: m.categories,
+      tags: m.tags,
+      description: typeof m.description === "string" ? m.description.slice(0, 5000) : "",
+      captionLanguages: listCaptionLanguages(m.subtitles, m.automatic_captions, m.language),
+    };
   }
 
   /**
@@ -54,6 +72,20 @@ export class DetectionService {
     const title = String(meta.title ?? "Unknown Video");
     const duration = Number(meta.duration ?? 0);
     const cutDuration = opts?.cutDuration ?? 40;
+    const heatmap: HeatmapSegment[] = Array.isArray(meta.heatmap)
+      ? meta.heatmap.map((h: any) => ({
+          start_time: Number(h.start_time),
+          end_time: Number(h.end_time),
+          value: Number(h.value),
+        }))
+      : [];
+    const context: VideoContext = {
+      categories: Array.isArray(meta.categories) ? meta.categories.map(String) : [],
+      tags: Array.isArray(meta.tags) ? meta.tags.map(String) : [],
+      description: String(meta.description ?? ""),
+      captionLanguages: Array.isArray(meta.captionLanguages) ? meta.captionLanguages : [],
+      heatmap,
+    };
 
     // Tier 1: Video Chapters (meta.chapters)
     if (Array.isArray(meta.chapters) && meta.chapters.length > 0) {
@@ -73,18 +105,13 @@ export class DetectionService {
         source: "chapters",
         chapters,
         clips,
+        context,
       };
     }
 
     // Tier 2: Most Replayed Heatmap (meta.heatmap)
-    if (Array.isArray(meta.heatmap) && meta.heatmap.length > 0) {
-      const segments: HeatmapSegment[] = meta.heatmap.map((h: any) => ({
-        start_time: Number(h.start_time),
-        end_time: Number(h.end_time),
-        value: Number(h.value),
-      }));
-
-      const clips = findTopHypePeaks(segments, duration, "heatmap", opts);
+    if (heatmap.length > 0) {
+      const clips = findTopHypePeaks(heatmap, duration, "heatmap", opts);
       if (clips.length > 0) {
         this.cacheMeta(videoUrl, meta);
         return {
@@ -93,6 +120,7 @@ export class DetectionService {
           duration,
           source: "heatmap",
           clips,
+          context,
         };
       }
     }
@@ -110,6 +138,7 @@ export class DetectionService {
           duration: fallbackDuration,
           source: "live_chat",
           clips,
+          context,
         };
       }
     }
@@ -122,6 +151,7 @@ export class DetectionService {
       source: "none",
       message: "The videos doesnt have metadata yet",
       clips: [],
+      context,
     };
   }
 

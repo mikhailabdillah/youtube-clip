@@ -1,3 +1,4 @@
+import type { CropMode } from "../../common/config/config.js";
 import type { ClipCandidate } from "../detection/detection.types.js";
 
 export function sanitizeChapterTitle(title?: string): string {
@@ -25,6 +26,34 @@ export function buildOutputFilename(clip: ClipCandidate, now = new Date()): stri
 }
 
 export type RenderStage = "queued" | "downloading" | "encoding";
+
+/**
+ * ffmpeg video filter args for a layout. `assFileName` (relative: ffmpeg runs with cwd = clip folder,
+ * which avoids escaping drive colons/backslashes inside the filter string) burns captions on top of
+ * the final frame, so in blur_bg they cover both the blurred background and the foreground.
+ */
+export function buildVideoFilterArgs(cropMode: CropMode, assFileName?: string): string[] {
+  const captions = assFileName ? `,ass=${assFileName}` : "";
+  if (cropMode === "blur_bg") {
+    // 9:16 mobile canvas: full uncropped video centered with blurred background.
+    // Blur at quarter size then upscale: looks the same, ~4x faster than blurring 1080x1920.
+    const filterComplex =
+      "[0:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,scale=1080:1920[bg];" +
+      "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg];" +
+      `[bg][fg]overlay=(W-w)/2:(H-h)/2${captions}[v]`;
+    return ["-filter_complex", filterComplex, "-map", "[v]"];
+  }
+  const vf =
+    cropMode === "pad_black"
+      ? // 9:16 mobile canvas: full uncropped video centered with black bars
+        "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black"
+      : cropMode === "center"
+        ? // 9:16 center crop (zooms and crops sides)
+          "crop=ih*(9/16):ih:(iw-ow)/2:0,scale=1080:1920:flags=lanczos"
+        : // "original": keep source aspect ratio, only force even dimensions for H.264
+          "scale=trunc(iw/2)*2:trunc(ih/2)*2";
+  return ["-vf", vf + captions, "-map", "0:v:0"];
+}
 
 /**
  * Turns a raw execFile failure (whose message embeds the full command line and stderr dump)

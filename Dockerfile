@@ -1,8 +1,12 @@
 FROM node:22-bookworm-slim
 
-# Install system dependencies: ffmpeg, python3, curl, ca-certificates
+# Install system dependencies: ffmpeg (Debian's build includes libass for burned-in captions),
+# caption fonts for libass (Montserrat is not packaged in bookworm: fontconfig falls back unless you add the TTF), python3, curl, ca-certificates
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
+    fonts-liberation \
+    fonts-dejavu-core \
+    fonts-crosextra-carlito \
     python3 \
     curl \
     ca-certificates \

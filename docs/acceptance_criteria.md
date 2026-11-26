@@ -7,7 +7,7 @@ This document defines the formal release and verification criteria for **Project
 ## AC-1: Runtime URL Input & 300ms Debounced Preview
 * **AC-1.1 (Zero `.env` Link Hardcoding):** Users can supply any YouTube video or live stream URL (`watch?v=`, `youtu.be/`, `/live/`, `/shorts/`, or 11-character video ID) via the Web UI input without editing `.env` or restarting the application.
 * **AC-1.2 (Invalid URL Rejection):** Entering malformed URLs, non-YouTube domains, or empty strings immediately displays a clear validation error without spawning `yt-dlp`.
-* **AC-1.3 (300ms Debounce):** In the Web UI, pasting or typing a URL waits **300ms** after the last input event before firing `POST /api/inspect`. Rapid edits within 300ms cancel pending requests so only the final URL is inspected.
+* **AC-1.3 (300ms Debounce):** In the Web UI, pasting or typing a URL waits **300ms** after the last input event before firing `POST /api/v1/videos/analyze`. Rapid edits within 300ms cancel pending requests so only the final URL is analyzed.
 * **AC-1.4 (Pre-Download Preview):** Inspection completes without downloading video streams (`--skip-download`) and displays the video title, active detection source (`chapters`, `heatmap`, or `live_chat`), and full list of candidate clips (rank, label, start/end timestamps, duration).
 
 ---
@@ -39,11 +39,29 @@ This document defines the formal release and verification criteria for **Project
   * `center` mode crops the horizontal center (`ih*(9/16):ih`) and scales cleanly to `1080x1920`.
   * `original` keeps the source dimensions (rounded to even numbers).
 * **AC-4.5 (No Audio-Only Clips):** If `yt-dlp` can only deliver audio for a slice, that clip fails with a clear error, no MP4 is written for it, and the other selected clips still render.
-* **AC-4.4 (Temporary File Cleanup & Output Filename Format):** Every intermediate `*_raw.mp4` file is deleted after encoding (even if `ffmpeg` throws an error). Final clips strictly match the naming pattern **`clip_{N}_{chapter}_part-{N}_{datetime}.mp4`**, where:
+* **AC-4.4 (Temporary File Cleanup & Output Filename Format):** Every intermediate `*_raw.mp4` and `.ass` file is deleted after encoding (even if `ffmpeg` throws an error), and downloaded `.vtt` files are deleted right after parsing. Final clips strictly match the naming pattern **`clip_{N}_{chapter}_part-{N}_{datetime}.mp4`**, where:
   * First `{N}` is the 1-based global clip rank (`1..N`).
   * `{chapter}` is the lowercase alphanumeric-and-underscore sanitized chapter slug (or fallback source name such as `heatmap` / `live_chat`).
   * `part-{N}` is the 1-based part number within the chapter (`part-1`, `part-2`, etc.).
   * `{datetime}` is an **all-numeric** 14-digit timestamp (`YYYYMMDDHHmmss`, e.g., `20261125160600`) with zero separators.
+
+---
+
+## AC-6: Burned-In Captions & Custom Styling (v2.2 AC-1.x)
+* **AC-6.1 (Extraction & Sync):** With `captionStyle.enabled = true` and a subtitle track, the MP4 shows burned-in captions timed to the source track (cues rebased so the clip starts at `00:00:00`; within ±0.25s of the subtitle timing). *(v2.2 AC-1.1)*
+* **AC-6.2 (Font):** A supported font name (`Liberation Sans`, `DejaVu Sans`, `Montserrat`, `DejaVu Serif`, `DejaVu Sans Mono`) is written exactly into the `.ass` `Style:` line. In Docker, every font except Montserrat is installed; Montserrat falls back through fontconfig unless its TTF is added. *(v2.2 AC-1.2)*
+* **AC-6.3 (Size):** Small `48`, Medium `64`, Large `80`, XL `96` set `Fontsize` on the `1080x1920` PlayRes. *(v2.2 AC-1.3)*
+* **AC-6.4 (Color):** Any valid `#RRGGBB` converts to `&H00BBGGRR` (`#FFE600` → `&H0000E6FF`, `#00E5FF` → `&H00FFE500`) with a black 5px outline. *(v2.2 AC-1.4)*
+* **AC-6.5 (No-Caption Fallback):** No creator subtitles and no auto-captions (or an `ffmpeg` without libass) → the render completes without error as a clean, uncaptioned clip, and the job log says why. *(v2.2 AC-1.5)*
+* **AC-6.6 (Cleanup):** `.vtt`, `.ass` and `*_raw.mp4` are removed after the render finishes or fails. *(v2.2 AC-1.6)*
+
+---
+
+## AC-7: Summaries, Scoring & Recommended Clips (v2.2 AC-2.x)
+* **AC-7.1 (Splitting):** Covered by AC-2.2–AC-2.4 (`ceil(L / D)` parts; a final part under 3s merges into Part M-1). *(v2.2 AC-2.1)*
+* **AC-7.2 (Summary & Score):** `POST /api/v1/videos/analyze` returns a summary for every chapter `1..N` and an integer `clipScore` in `0..100` on every candidate in `clips`; `recommendedClips` are the top `TOP_N_CLIPS`, ranked `1..N`, highest score first, non-overlapping. *(v2.2 AC-2.2)*
+* **AC-7.3 (Grounded Gemini Refinement):** When Gemini runs, every returned `clipStart`/`clipEnd` stays inside its parent chapter, and summaries/reasons that mention numbers or tickers absent from the video are replaced by the Pass 1 text. *(v2.2 AC-2.3)*
+* **AC-7.4 (Filename):** Covered by AC-4.4. *(v2.2 AC-2.4)*
 
 ---
 

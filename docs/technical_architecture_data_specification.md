@@ -1,8 +1,8 @@
 # Technical Architecture & Data Specification
 
 **System:** Project Clipping (`youtube-hype-clipper`)  
-**Runtime Stack:** Node.js 22+ LTS, TypeScript (ESM, `tsx` for dev), Express 5, `yt-dlp` + a JS runtime (`deno`), `ffmpeg`/`ffprobe`  
-**Last aligned with code:** 2026-11-25 (see `logs/`)  
+**Runtime Stack:** Node.js 22+ LTS, TypeScript (ESM, `tsx` for dev), Express 5, `yt-dlp` + a JS runtime (`deno`), `ffmpeg` (with `libass` for captions)/`ffprobe`, optional `@google/genai`  
+**Last aligned with code:** 2026-11-26, v2.2 captions + scoring (see `logs/`)  
 
 ---
 
@@ -58,6 +58,24 @@ INPUT LAYER (300ms Debounced Web UI / 5m Channel Poller)
 
 ---
 
+### 1.1a v2.2 Analyze → Render flow
+
+```text
+[Web UI / poller]
+   │
+   ├── 1. POST /api/v1/videos/analyze { url, cutDurationSeconds, domainOverride }  (300ms debounced)
+   │        ├── yt-dlp --dump-single-json  -> chapters, heatmap, categories, tags, caption tracks
+   │        ├── detection tiers (chapters -> heatmap -> live chat -> empty)  -> clips (all parts)
+   │        ├── yt-dlp --write-subs --write-auto-subs (.vtt, best language first) -> cues (15m cache)
+   │        ├── Pass 1: domain taxonomy, chapter + video summaries, 0-100 score per clip, top N
+   │        └── Pass 2 (GEMINI_API_KEY): Gemini JSON refinement -> grounding check -> clamp to chapters
+   │
+   └── 2. POST /api/v1/clips/render { videoId, clips, cropMode, captionStyle }
+            ├── yt-dlp --download-sections *start-end  (stream copy)
+            ├── captions: slice cues to the clip -> rebase to 0 -> clip_X.ass (next to the MP4)
+            └── ffmpeg (cwd = clip folder): layout filter + ",ass=clip_X.ass" -> MP4; .ass removed
+```
+
 ### 1.2 Code Organization (pnpm workspace)
 
 ```text
@@ -88,8 +106,9 @@ backend/    Express 5 API, NestJS-style modules wired by hand (no decorators / r
 | `detection` | Tiered detection + 15m cache; chapter/peak clip builders | none |
 | `library` | `clips/<videoId>/meta.json`, list/delete (`/api/clips`) | none |
 | `jobs` | In-memory jobs, SSE fan-out (`/api/jobs`) | none |
-| `render` | `VideoProcessorService` (download + encode, limiter), batch render, `/api/render`, `/api/process` | library, detection, youtube, jobs |
-| `inspect` | Preview (`/api/inspect`) | detection, youtube |
+| `captions` | `.vtt` download (`CaptionsService`, 15m cache), VTT clean-up, `.ass` builder, hex → ASS colors | none |
+| `analysis` | `/api/v1/videos/analyze`: summaries, taxonomy, 0–100 scoring (`analysis.util.ts`), Knowledge Graph + grounding (`grounding.util.ts`), optional `GeminiService` | detection, youtube, captions |
+| `render` | `VideoProcessorService` (download + caption + encode, limiter), batch render, `/api/v1/clips/render`, `/api/process` | library, detection, youtube, jobs, captions |
 | `poller` | Channel polling daemon + JSON state repository | youtube, detection, render |
 
 ## 2. Core Data Structures (`TypeScript`)
@@ -129,6 +148,16 @@ export interface ClipCandidate {
   duration: number;        // clipEnd - clipStart
   formattedRange: string;  // "HH:MM:SS - HH:MM:SS"
   hypeScore: number;       // 1.0 for chapters; 0.0-1.0 for peaks
+  clipScore?: number;      // 0-100 integer (analysis module)
+  reason?: string;         // e.g. "Topic: saham, gaji • Clean sentence finish"
+}
+
+export interface VideoContext {   // extra yt-dlp metadata for analysis
+  categories: string[];
+  tags: string[];
+  description: string;            // first 5,000 chars
+  captionLanguages: string[];     // creator subs, then "<lang>-orig" auto track; video language first
+  heatmap: HeatmapSegment[];
 }
 
 export interface DetectionResult {
@@ -139,6 +168,31 @@ export interface DetectionResult {
   message?: string;        // "The videos doesnt have metadata yet", or a validation error
   clips: ClipCandidate[];
   chapters?: ChapterSegment[];
+  context?: VideoContext;  // internal; stripped from the analyze response
+}
+
+// backend/src/modules/captions/captions.types.ts
+export interface CaptionStyleOptions {
+  enabled: boolean;        // default true
+  language: string;        // "en", "id", "pt-BR"... (validated: plain codes only, yt-dlp treats it as a regex)
+  fontFamily: "Liberation Sans" | "DejaVu Sans" | "Montserrat" | "DejaVu Serif" | "DejaVu Sans Mono";
+  fontSize: number;        // px on 1080x1920, default 64, clamped 24-160
+  primaryColorHex: string; // "#FFFFFF" default; invalid -> white
+  outlineColorHex: string; // "#000000"
+  outlineWidth: number;    // 5 (0-12)
+  marginBottom: number;    // 340 (0-1600)
+}
+
+// backend/src/modules/analysis/analysis.types.ts
+export type Domain = "sports" | "games" | "finance" | "tech" | "podcast_talk" | "education" | "entertainment";
+export interface AnalyzeResult extends Omit<DetectionResult, "context"> {
+  taxonomy: { domain: Domain; subTopic: string; overridden: boolean } | null;
+  hasCaptions: boolean;
+  availableCaptionLanguages: string[];
+  videoSummary: string;
+  chapterSummaries: { chapterIndex: number; title: string; formattedRange: string; durationSeconds: number; summary: string }[];
+  recommendedClips: ClipCandidate[];   // top TOP_N_CLIPS, rank 1..N, edges snapped to pauses
+  scoredBy: "manual" | "gemini";
 }
 
 // Future AI hook (on hold): plug in transcript/audio analysis without touching the renderer.
@@ -216,12 +270,47 @@ Implemented in `backend/src/modules/render/video-processor.util.ts` as `formatNu
 * **`pad_black`:** `-vf "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black"`
 * **`center`:** `-vf "crop=ih*(9/16):ih:(iw-ow)/2:0,scale=1080:1920:flags=lanczos"`
 * **`original`:** `-vf "scale=trunc(iw/2)*2:trunc(ih/2)*2"` (source aspect ratio, even dimensions)
+* **Captions (`buildVideoFilterArgs(cropMode, assFileName)`):** `,ass=<clip>.ass` is appended to the end of the chain: after the overlay for `blur_bg` (`[bg][fg]overlay=(W-w)/2:(H-h)/2,ass=clip_1.ass[v]`), after the `-vf` chain otherwise. ffmpeg runs with `cwd` = the clip folder and a relative `.ass` name, so drive colons and backslashes never need escaping inside the filter string. `original` uses a PlayRes that matches the source aspect (`1920 * w / h` x `1920`) so text is not stretched. `VideoProcessorService.hasLibass()` checks `ffmpeg -filters` once; without libass (Homebrew `ffmpeg` 9), or without a subtitle track, the batch renders uncaptioned and the job log says why. The `.ass` file is deleted in the same `finally` as `*_raw.mp4`.
+
+### 3.6 Subtitle Clean-up & Rebasing (`caption-builder.util.ts`)
+YouTube auto-captions are rolling 2-line windows with inline word timings (`<00:01:02.300><c>word</c>`) and ~10ms transition cues.
+1. **Parse:** split cue blocks on truly empty lines (YouTube puts a `" "` line between the timing line and the text), strip `<...>` tags, decode entities.
+2. **Micro cues:** drop cues shorter than `0.15s`.
+3. **Rolling dedupe:** drop lines the previous cue already showed; a cue with nothing new extends the previous cue's `end`. Adjacent cues with identical text merge (`previous.end = current.end`).
+4. **Window + rebase:** keep cues with `cue.end > clipStart && cue.start < clipEnd`; `relStart = max(0, cue.start - clipStart)`, `relEnd = min(clipEnd - clipStart, cue.end - clipStart)`.
+5. **Escape:** `{` / `}` become `\{` / `\}` (libass renders them literally), `\` becomes `/`, line breaks become `\N`.
+
+### 3.7 ASS Header & Colors
+`hexToAssColor("#RRGGBB" | "#RGB", fallback = "&H00FFFFFF")` returns `&H00BBGGRR` (BGR, opaque). The header uses `PlayResX: 1080`, `PlayResY: 1920`, `WrapStyle: 1`, `ScaledBorderAndShadow: yes` and:
+```text
+Style: Default,<font>,<size>,<primary>,&H000000FF,<outline>,&H80000000,-1,0,0,0,100,100,0,0,1,<outlineWidth>,2,2,80,80,<marginBottom>,1
+```
+(bold, 2px shadow, Alignment 2 = bottom-center). Docker installs `fonts-liberation`, `fonts-dejavu-core`, `fonts-crosextra-carlito`; Montserrat is not packaged in Debian bookworm, so fontconfig falls back to DejaVu Sans unless its TTF is added.
+
+### 3.8 Summaries, Taxonomy & Pass 1 Scoring (`analysis.util.ts`)
+* **Transcript language:** `availableCaptionLanguages[0]` (the video's own language first). No track → scoring uses heat only, summaries fall back to chapter titles.
+* **Summaries:** per chapter, the two highest keyword-density sentences (or 25-word windows when captions have no punctuation), max 240 chars. Video summary = chapter count + top 5 keywords + a 200-char extract.
+* **Taxonomy:** score per domain = `4` if the YouTube category matches + `1.5` x keyword hits in title/tags/chapter titles + keyword hits per 1,000 transcript words (English + Indonesian keyword lists). Highest wins; default `entertainment`. `domainOverride` replaces it.
+* **Score (0–100):** weighted mean of the signals that have data, with weights from the domain rubric:
+  * `speech` = min(1, words per second / 2.5)
+  * `boundary` = share of clean edges (an edge is clean if no cue straddles it, or a cue starts/ends within 1s of it next to a sentence end or a ≥ 0.3s gap)
+  * `topic` = share of the chapter's top keywords (title + transcript, max 6) spoken in the window
+  * `heat` = peak `hypeScore` for heatmap/chat candidates, or the max Most Replayed value over the window for chapter parts
+  No transcript and no heat → `50` for every candidate.
+* **Recommended:** every candidate's edges are snapped (≤ 2s, whole seconds, inside the chapter) to subtitle pauses, then the top `TOP_N_CLIPS` non-overlapping by score are re-ranked `1..N`.
+
+### 3.9 Gemini Refinement & Grounding (`gemini.service.ts`, `grounding.util.ts`)
+* Runs only when `GEMINI_API_KEY` is set (`GEMINI_MODEL`, default `gemini-flash-latest`). Input: Knowledge Graph (video, chapters with keywords, entities, numbers), Pass 1 summaries, the top 40 candidates with chapter bounds and a 400-char excerpt. Output: JSON (`responseJsonSchema`) with `subTopic`, `videoSummary`, `chapterSummaries[]`, `clips[{id, clipScore, clipStart, clipEnd, reason}]`. 60s timeout.
+* **Knowledge Graph:** chapters (index, title, bounds, keywords), top entities, every number in title/description/chapters/transcript (normalized to digits), and the full source vocabulary (used only for checking).
+* **`verifyGroundedClaims(text, kg)`:** every number and every ticker-like ALL-CAPS token (`$TSLA`, `BBCA`) in generated text must appear in the source. Ungrounded summaries/reasons fall back to Pass 1; the dropped claims are logged.
+* **Clamping:** clip edges are clamped to `[max(chapterStart, pass1Start - 15), min(chapterEnd, pass1End + 15)]`; scores are rounded and clamped to `0..100`; unknown ids are ignored. If nothing valid comes back, or the call fails, Pass 1 stands (`scoredBy: "manual"`).
+* Results are cached for 15 minutes per `videoId | cutDuration | domain`.
 
 ### 3.5 Web API & Input Validation
 | Endpoint | Purpose |
 | :--- | :--- |
-| `POST /api/inspect` `{url, duration}` (also `GET ?url=&duration=`) | Detection preview. Errors come back as `200` with `source: "none"` and `message`. |
-| `POST /api/render` `{videoId, title, clips, cropMode}` | Starts a render job, returns `{jobId}`. |
+| `POST /api/v1/videos/analyze` `{url, cutDurationSeconds, domainOverride}` | Detection + summaries + scores (`AnalyzeResult`). `cutDurationSeconds`: seconds, or `null` / `"full"` for Full Chapter (missing → 40). Errors come back as `200` with `source: "none"` and `message`. |
+| `POST /api/v1/clips/render` `{videoId, title?, clips, cropMode, captionStyle}` | Starts a render job, returns `{jobId}`. `captionStyle` missing → defaults (captions on). Clips may carry only `label`; the chapter name for the filename is taken from it. |
 | `GET /api/jobs/:jobId/stream` | SSE progress (`initial`, `progress`, `completed`, `error`). |
 | `GET /api/jobs/:jobId` | Poll job state. |
 | `GET /api/clips` / `DELETE /api/clips/:videoId` | Library list / delete one video's folder. |
@@ -231,6 +320,7 @@ Trust-boundary rules:
 * `resolveInput()` accepts only YouTube hosts (`youtube.com`, `*.youtube.com`, `youtu.be`), 11-char video IDs, `UC…` channel IDs and `@handles`. Everything else is rejected **before** `yt-dlp` runs. All `yt-dlp` calls also pass `--` before the URL.
 * `videoId` in `/api/render` and `DELETE /api/clips/:videoId` must match `^[A-Za-z0-9_-]{11}$` (blocks path traversal such as `..`).
 * Client-sent clip bounds are coerced to integers and must satisfy `clipEnd > clipStart >= 0`.
+* `captionStyle.fontFamily` must be one of the 5 supported fonts (it is written into the `.ass` Style line, where a comma would add fields); `language` must look like `en` / `pt-BR` (yt-dlp treats `--sub-langs` as a regex); numbers are clamped; colors are only ever passed through `hexToAssColor`.
 * The frontend escapes YouTube-supplied text (titles, chapter names) before inserting HTML.
 
 ---

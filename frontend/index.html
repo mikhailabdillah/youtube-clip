@@ -4,10 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
-  <title>YouTube Hype Clipper v1.1</title>
+  <title>YouTube Hype Clipper v2.2</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&family=Google+Sans+Text:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&family=Google+Sans+Text:wght@400;500&family=JetBrains+Mono:wght@400;500&family=Montserrat:wght@700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
@@ -25,7 +25,7 @@
             </linearGradient>
           </defs>
         </svg>
-        <span class="logo-title">Hype Clipper <span class="version-tag">v1.1</span></span>
+        <span class="logo-title">Hype Clipper <span class="version-tag">v2.2</span></span>
       </div>
       <div class="top-actions">
         <button id="view-history-btn" class="pill-btn secondary" title="View previously generated clips">
@@ -93,7 +93,7 @@
         </div>
       </section>
 
-      <!-- Auto-Preview Inspection Card (FR-1, FR-2, FR-4) -->
+      <!-- Analysis Card: summaries, recommended clips, all parts, captions -->
       <section id="preview-section" class="preview-section" hidden>
         <div class="glass-card preview-card">
           <div class="preview-header">
@@ -101,6 +101,17 @@
               <div class="badge-row">
                 <span id="preview-source-badge" class="badge">Chapters</span>
                 <span id="preview-duration-badge" class="badge secondary">Duration</span>
+                <select id="domain-select" class="badge-select" aria-label="Domain category (changes scoring)" hidden>
+                  <option value="">Auto</option>
+                  <option value="sports">Sports</option>
+                  <option value="games">Games</option>
+                  <option value="finance">Finance</option>
+                  <option value="tech">Tech</option>
+                  <option value="podcast_talk">Podcast / Talk</option>
+                  <option value="education">Education</option>
+                  <option value="entertainment">Entertainment</option>
+                </select>
+                <span id="scored-by-badge" class="badge secondary" hidden></span>
               </div>
               <h2 id="preview-video-title" class="preview-video-title">Video Title</h2>
             </div>
@@ -112,7 +123,7 @@
             </button>
           </div>
 
-          <!-- Empty State: "The videos doesnt have metadata yet" (FR-4) -->
+          <!-- Empty State: "The videos doesnt have metadata yet" -->
           <div id="preview-empty-state" class="preview-empty-state" hidden>
             <div class="empty-icon">⚠️</div>
             <h3 class="empty-title">The videos doesnt have metadata yet</h3>
@@ -125,19 +136,82 @@
             </div>
           </div>
 
-          <!-- Interactive Chapters & Peaks Checklist (FR-2) -->
-          <div id="preview-checklist-container" class="checklist-container">
-            <div class="checklist-toolbar">
-              <label class="master-checkbox-label">
-                <input type="checkbox" id="master-select-all" checked>
-                <span>Select All (<span id="total-segments-count">0</span> segments)</span>
-              </label>
-              <span class="active-cut-note">Cut Range: <strong id="active-cut-label">40s</strong></span>
-            </div>
+          <div id="analysis-body" class="analysis-body">
+            <!-- Caption Customization Panel -->
+            <section class="caption-panel" aria-labelledby="caption-panel-title">
+              <div class="caption-controls">
+                <div class="caption-panel-head">
+                  <h3 id="caption-panel-title" class="analysis-heading">Captions</h3>
+                  <label class="switch-label">
+                    <input type="checkbox" id="caption-enabled" checked>
+                    <span>Burn-in captions</span>
+                  </label>
+                </div>
+                <p id="caption-note" class="caption-note" hidden></p>
+                <div class="caption-row">
+                  <label class="option-label" for="caption-language">Language</label>
+                  <select id="caption-language" class="field-select"></select>
+                </div>
+                <div class="caption-row">
+                  <label class="option-label" for="caption-font">Font</label>
+                  <select id="caption-font" class="field-select">
+                    <option>Liberation Sans</option>
+                    <option>DejaVu Sans</option>
+                    <option>Montserrat</option>
+                    <option>DejaVu Serif</option>
+                    <option>DejaVu Sans Mono</option>
+                  </select>
+                </div>
+                <div class="caption-row" role="group" aria-label="Font size">
+                  <span class="option-label">Size</span>
+                  <button type="button" class="chip size-chip" data-size="48" aria-pressed="false">Small</button>
+                  <button type="button" class="chip size-chip active" data-size="64" aria-pressed="true">Medium</button>
+                  <button type="button" class="chip size-chip" data-size="80" aria-pressed="false">Large</button>
+                  <button type="button" class="chip size-chip" data-size="96" aria-pressed="false">XL</button>
+                </div>
+                <div class="caption-row" role="group" aria-label="Font color">
+                  <span class="option-label">Color</span>
+                  <button type="button" class="swatch active" data-color="#FFFFFF" style="--swatch:#FFFFFF" aria-label="Classic white" aria-pressed="true"></button>
+                  <button type="button" class="swatch" data-color="#FFE600" style="--swatch:#FFE600" aria-label="Viral yellow" aria-pressed="false"></button>
+                  <button type="button" class="swatch" data-color="#00FF88" style="--swatch:#00FF88" aria-label="Neon green" aria-pressed="false"></button>
+                  <button type="button" class="swatch" data-color="#00E5FF" style="--swatch:#00E5FF" aria-label="Electric cyan" aria-pressed="false"></button>
+                  <button type="button" class="swatch" data-color="#FF4D4D" style="--swatch:#FF4D4D" aria-label="Alert red" aria-pressed="false"></button>
+                  <input type="color" id="caption-custom-color" class="color-input" value="#FFFFFF" aria-label="Custom color">
+                </div>
+              </div>
+              <div class="caption-preview-frame" aria-hidden="true">
+                <span id="caption-preview-text" class="caption-preview-text">Your captions look like this</span>
+              </div>
+            </section>
 
-            <div id="checklist-items" class="checklist-items">
-              <!-- Dynamically populated segment items -->
-            </div>
+            <!-- Section 1: Video & All-Chapter Summaries -->
+            <section class="analysis-block" aria-labelledby="summary-heading">
+              <h3 id="summary-heading" class="analysis-heading">Summary</h3>
+              <p id="video-summary" class="video-summary"></p>
+              <details id="chapter-summaries-details" class="analysis-details">
+                <summary>Chapter summaries (<span id="chapter-summaries-count">0</span>)</summary>
+                <ol id="chapter-summaries" class="chapter-summaries"></ol>
+              </details>
+            </section>
+
+            <!-- Section 2: Recommended Clips (0-100 score) -->
+            <section class="analysis-block" aria-labelledby="recommended-heading">
+              <h3 id="recommended-heading" class="analysis-heading">Recommended clips</h3>
+              <div id="recommended-items" class="checklist-items"></div>
+            </section>
+
+            <!-- Section 3: All chapter parts -->
+            <details id="preview-checklist-container" class="analysis-details">
+              <summary><span id="all-parts-title">All chapter parts</span> (<span id="total-segments-count">0</span>)</summary>
+              <div class="checklist-toolbar">
+                <label class="master-checkbox-label">
+                  <input type="checkbox" id="master-select-all">
+                  <span>Select all</span>
+                </label>
+                <span class="active-cut-note">Cut Range: <strong id="active-cut-label">40s</strong></span>
+              </div>
+              <div id="checklist-items" class="checklist-items"></div>
+            </details>
           </div>
         </div>
       </section>

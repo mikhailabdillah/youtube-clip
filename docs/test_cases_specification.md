@@ -1,6 +1,6 @@
 # Test Cases Specification
 
-Automated coverage: `pnpm test` runs `backend/test/clip-pipeline.test.ts` (TC-01, TC-02, TC-03, TC-07, chapter edge cases, error formatting) and `backend/test/app.http.test.ts` (HTTP contract, validation, TC-09c path traversal, 404s).
+Automated coverage: `pnpm test` runs `backend/test/clip-pipeline.test.ts` (TC-01, TC-02, TC-03, TC-07, chapter edge cases, error formatting), `backend/test/captions-analysis.test.ts` (TC-12 to TC-18, plus v2.2 TC-02/TC-11) and `backend/test/app.http.test.ts` (HTTP contract, validation, TC-09c path traversal, 404s, removed pre-v1 routes).
 
 **Project:** Project Clipping (`youtube-hype-clipper`)  
 **Scope:** Unit Tests, Integration Tests, Edge Cases, and End-to-End Verification  
@@ -107,13 +107,13 @@ Automated coverage: `pnpm test` runs `backend/test/clip-pipeline.test.ts` (TC-01
   * `--exec=whoami`, `https://evilyoutube.com/watch?v=...`, `watch?v=../../etc` $\rightarrow$ rejected
 
 ### TC-08: Web UI 300ms Debounced Link Paste Preview
-* **Objective:** Verify that pasting or editing a URL in the Web UI triggers exactly one `POST /api/inspect` call 300ms after input settles.
+* **Objective:** Verify that pasting or editing a URL in the Web UI triggers exactly one `POST /api/v1/videos/analyze` call 300ms after input settles. *(v2.2 TC-08)*
 * **Steps:**
   1. Open Web UI (`http://localhost:3000`) with browser Network tab open.
   2. Paste a valid YouTube URL with chapters into the input box.
   3. Within 100ms, replace it with a second valid YouTube URL.
 * **Expected Result:**
-  * Only **1** network request to `/api/inspect` is sent (for the second URL), fired ~300ms after the second paste.
+  * Only **1** network request to `/api/v1/videos/analyze` is sent (for the second URL), fired ~300ms after the second paste.
   * Chapter list and part breakdown render in the UI preview table before clicking "Render Clips".
 
 ---
@@ -171,3 +171,37 @@ Automated coverage: `pnpm test` runs `backend/test/clip-pipeline.test.ts` (TC-01
 * **Expected Result:**
   * On boot, recent 10 videos are added to `processedVideoIds` with 0 downloads triggered.
   * New ended live stream enters `pendingStreams`, increments `attempts` every 10 minutes on empty metadata, and moves to `processedVideoIds` after 6 failed attempts (`[GiveUp]`).
+
+---
+
+## 6. Captions & Analysis Tests (v2.2)
+
+IDs in parentheses are the v2.2 brief's own TC numbers. v2.2 TC-01 = TC-01 here, v2.2 TC-02 = TC-03 (exact 82s case also in `captions-analysis.test.ts`), v2.2 TC-10 = TC-06, v2.2 TC-11 = TC-01 (exact `clip_1_intro_part-1_20261126092100.mp4` case also automated).
+
+### TC-12: Default Burned-In Captions (v2.2 TC-03)
+* **Input:** video with English auto-subs, `clipStart = 40`, `clipEnd = 80`, default `captionStyle` (Liberation Sans, 64px, `#FFFFFF`).
+* **Expected:** `.ass` cues rebased to start at `0:00:00.00`; `Style:` line has `Alignment 2` and `MarginV 340`; the MP4 shows white bottom-center captions; the `.ass` file is gone afterwards. *(Automated: rebase + header. Manual: render in Docker and grab frames.)*
+
+### TC-13: Custom Font, Size & Color (v2.2 TC-04)
+* **Input:** `fontFamily = "DejaVu Serif"`, `fontSize = 80`, `primaryColorHex = "#FFE600"`.
+* **Expected:** `.ass` `Style:` line contains `DejaVu Serif,80,&H0000E6FF`; the MP4 shows large yellow serif captions.
+
+### TC-14: Invalid Hex Color Fallback (v2.2 TC-05)
+* **Input:** `hexToAssColor("not-a-color")`.
+* **Expected:** `&H00FFFFFF` (opaque white); no ffmpeg error.
+
+### TC-15: Video Without Subtitles (v2.2 TC-06)
+* **Input:** video with no `.vtt` tracks, `captionStyle.enabled = true`.
+* **Expected:** `downloadVideoSubtitles()` returns `null`; the job log says `No "<lang>" subtitles for this video. Rendering without captions.`; ffmpeg runs without `ass=` and outputs a valid 9:16 MP4. The same happens when `ffmpeg` lacks libass (log: `Captions skipped: this ffmpeg build has no libass`).
+
+### TC-16: Blur Background + Captions (v2.2 TC-07)
+* **Input:** `cropMode = "blur_bg"`, captions enabled.
+* **Expected:** the filter graph contains `[bg][fg]overlay=(W-w)/2:(H-h)/2,ass=<clip>.ass[v]`, so captions sit on top of both layers. ffmpeg runs with `cwd` = the clip folder and a relative `.ass` name.
+
+### TC-17: Whole-Video Summary & 0–100 Score (v2.2 TC-09)
+* **Input:** multi-chapter video with a transcript (`buildPass1Analysis`, or `POST /api/v1/videos/analyze`).
+* **Expected:** a summary for every chapter `1..N`, a domain taxonomy, an integer `clipScore` in `0..100` on every candidate, and `recommendedClips` sorted by score, ranked `1..N`, inside chapter bounds.
+
+### TC-18: Grounded Gemini Refinement
+* **Input:** a Gemini response that moves a clip past its chapter end, scores it `150`, and writes a summary citing `9000 tickers including NVDA`.
+* **Expected:** the clip is clamped to the chapter end, the score to `100`, and the summary falls back to Pass 1 (`verifyGroundedClaims` flags `9000`). Unknown candidate ids are ignored.

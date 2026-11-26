@@ -1,7 +1,7 @@
 # Product Requirements Document (PRD): Project Clipping
 
 **Project Name:** Project Clipping (`youtube-hype-clipper`)  
-**Version:** 2.2 (aligned with code on 2026-11-25, see `logs/`)  
+**Version:** 2.2 (aligned with code on 2026-11-26, see `logs/`; v2.2 adds FR-6 captions and FR-7 summaries/scoring)  
 **Target Platform:** Local-First (Node.js / TypeScript Web UI & background poller) with Docker VPS & Cloud Scaling Path  
 
 ---
@@ -22,8 +22,9 @@ Rather than downloading multi-gigabyte source files or requiring manual scrubbin
 3. **SaaS / Multi-User Platform (Scale Tier):** Serves 1–5 concurrent beta users on a single VPS, scaling up to 10,000 registered users with cloud object storage (Cloudflare R2) and optional Google Drive export.
 
 ### 2.2 Supported Input & Execution Modes
-* **Mode A — Local Web UI (`frontend/` Vite app + `backend/` Express API; `pnpm dev` → `http://localhost:5173`, or `pnpm start` after `pnpm build` → `http://localhost:3000`):** Browser interface featuring a **300ms debounced URL input** that fetches and displays available chapters/peaks immediately upon pasting, with checkboxes for clip selection, cut duration chips, crop mode chips, a saved library, and in-browser MP4 preview/download. Requires zero `.env` configuration or API keys. Also accepts a channel URL/handle (uses the channel's latest video).
-* **Mode B — Automated Channel Poller (`backend/src/poller.main.ts`, `pnpm daemon`):** Background worker polling target channels via YouTube Data API v3 every 5 minutes to catch newly ended live streams; renders the top `TOP_N_CLIPS` candidates into the same library.
+* **Mode A — Local Web UI (`frontend/` Vite app + `backend/` Express API; `pnpm dev` → `http://localhost:5173`, or `pnpm start` after `pnpm build` → `http://localhost:3000`):** Browser interface featuring a **300ms debounced URL input** that analyzes the video immediately upon pasting (summaries, a domain badge with manual override, **Recommended Clips** scored 0–100, and every chapter part), with checkboxes for clip selection, cut duration chips, crop mode chips, a caption style panel, a saved library, and in-browser MP4 preview/download. Requires zero `.env` configuration or API keys (`GEMINI_API_KEY` is optional). Also accepts a channel URL/handle (uses the channel's latest video).
+* **Mode B — Automated Channel Poller (`backend/src/poller.main.ts`, `pnpm daemon`):** Background worker polling target channels via YouTube Data API v3 every 5 minutes to catch newly ended live streams; renders the top `TOP_N_CLIPS` candidates into the same library, with default-style captions in the video's own language.
+* **Not built: interactive CLI.** The v2.2 brief lists an `npm run clip` prompt with caption presets. The CLI was removed on 2026-11-25 (`logs/2026-11-25-remove-cli-update-yt-dlp.md`) and stays removed.
 
 ---
 
@@ -31,8 +32,8 @@ Rather than downloading multi-gigabyte source files or requiring manual scrubbin
 
 ### FR-1: Runtime URL Input & 300ms Debounced Preview
 * **FR-1.1:** Users must be able to input any standard YouTube URL format (`youtube.com/watch?v=`, `youtu.be/`, `youtube.com/live/`, `youtube.com/shorts/`) or a raw 11-character video ID at runtime without hardcoding URLs in `.env`.
-* **FR-1.2 (Web UI Debounce):** When a user pastes or types a valid YouTube URL into the Web UI input field, the frontend must debounce input by **300ms** before triggering a metadata inspection request (`POST /api/inspect`, `GET /api/inspect?url=...` also supported). Unrecognized or non-YouTube input is rejected with a visible message before `yt-dlp` runs.
-* **FR-1.3 (Preview Display):** Upon inspection, the UI must display the video title, detection source (`chapters`, `heatmap`, or `live_chat`), and a structured list/table of all generated clip candidates (Part numbers, labels, timestamp ranges, and durations) *before* downloading any video stream.
+* **FR-1.2 (Web UI Debounce):** When a user pastes or types a valid YouTube URL into the Web UI input field, the frontend must debounce input by **300ms** before triggering an analysis request (`POST /api/v1/videos/analyze`). Unrecognized or non-YouTube input is rejected with a visible message before `yt-dlp` runs.
+* **FR-1.3 (Preview Display):** Upon analysis, the UI must display the video title, detection source (`chapters`, `heatmap`, or `live_chat`), the detected domain, the video and chapter summaries (FR-7), the Recommended Clips, and an expandable list of all generated clip candidates (Part numbers, labels, timestamp ranges, durations, scores) *before* downloading any video stream.
 
 ### FR-2: Prioritized Detection & Segmentation Hierarchy
 The metadata and segmentation engine (`backend/src/modules/detection/`) must evaluate sources in the following strict priority order:
@@ -65,12 +66,27 @@ The metadata and segmentation engine (`backend/src/modules/detection/`) must eva
   * `center`: Hard center-crop (`16:9` $\rightarrow$ `9:16`) scaled with Lanczos filtering. `1080x1920`.
   * `original`: Source aspect ratio and resolution (no 9:16 canvas).
 * **FR-4.2a (Playable output):** Every output must contain a video stream. The downloader must never fall back to an audio-only format; an audio-only slice fails that clip with a clear error, and the rest of the batch continues.
-* **FR-4.3:** Delete intermediate `*_raw.mp4` slices immediately after encoding (including on failure) and save output files using the exact naming convention **`clip_{N}_{chapter}_part-{N}_{datetime}.mp4`**, where `{datetime}` is an all-numeric timestamp (`YYYYMMDDHHmmss`, e.g., `clip_1_intro_part-1_20261125160600.mp4`).
+* **FR-4.3:** Delete intermediate `*_raw.mp4` slices and `.ass` caption files immediately after encoding (including on failure); downloaded `.vtt` subtitles live in a temp folder removed right after parsing, and save output files using the exact naming convention **`clip_{N}_{chapter}_part-{N}_{datetime}.mp4`**, where `{datetime}` is an all-numeric timestamp (`YYYYMMDDHHmmss`, e.g., `clip_1_intro_part-1_20261125160600.mp4`).
 
 ### FR-5: Background Channel Monitoring (Optional Poller Mode)
 * **FR-5.1:** Poll configured `TARGET_CHANNEL_IDS` every 5 minutes using `playlistItems.list` (`UU...` uploads playlist = 1 quota unit) and batch `videos.list` (1 quota unit).
 * **FR-5.2:** Seed existing videos on first boot so historical VODs are not accidentally processed.
 * **FR-5.3:** Queue newly ended live streams (`actualEndTime` present & `liveBroadcastContent === "none"`) with up to 6 retry attempts spaced 10 minutes apart while YouTube finishes processing post-stream metadata.
+
+### FR-6: Burned-In Captions & Custom Styling (v2.2 FR-1)
+* **FR-6.1 (Toggle & Language):** Captions are on by default (`captionStyle.enabled`, default `true`). The language comes from the video's own tracks (`availableCaptionLanguages`, best first; default `en` when the client sends none). Creator subtitles (`--write-subs`) win over YouTube auto-captions (`--write-auto-subs`). A video with no track in that language renders a clean, uncaptioned clip and logs a notice; it never fails the render. If the installed `ffmpeg` has no `libass`, captions are skipped the same way (Homebrew's `ffmpeg` 9 ships without it; the Docker image has it).
+* **FR-6.2 (Style):**
+  * **Font (`fontFamily`):** `Liberation Sans` (default), `DejaVu Sans`, `Montserrat`, `DejaVu Serif`, `DejaVu Sans Mono`. Only these names are accepted.
+  * **Size (`fontSize`, px on the 1080x1920 canvas):** Small `48`, Medium `64` (default), Large `80`, XL `96`; custom values are clamped to `24–160`.
+  * **Color (`primaryColorHex`):** presets `#FFFFFF` (default), `#FFE600`, `#00FF88`, `#00E5FF`, `#FF4D4D`, or any `#RRGGBB` / `#RGB`, converted to ASS `&H00BBGGRR`. Invalid input falls back to white.
+  * **Outline:** `#000000`, `5px` stroke, `2px` drop shadow.
+* **FR-6.3 (Safe Placement):** Bottom-center (`Alignment = 2`), `MarginV = 340` on the 1920px canvas, above Shorts/TikTok/Reels UI.
+
+### FR-7: Summaries, 0–100 Scoring, Domain Taxonomy & Recommended Clips (v2.2 FR-3)
+* **FR-7.1 (Summaries first):** Before ranking, every chapter `1..N` is summarized from its transcript (`.vtt`), plus one whole-video summary.
+* **FR-7.2 (Pass 1, deterministic):** Every candidate gets an integer `clipScore` (0–100) and a `reason` from speech density, sentence/pause boundaries, chapter keyword alignment, and Most Replayed / chat intensity when available. Recommended clips are the top `TOP_N_CLIPS` non-overlapping candidates, with edges snapped (≤ 2s) to subtitle pauses inside the chapter.
+* **FR-7.3 (Pass 2, Gemini, optional):** With `GEMINI_API_KEY` set, the chapter summaries, domain rubric, per-video Knowledge Graph and the top 40 candidates go to Gemini (structured JSON output). Gemini may re-score, re-word summaries/reasons, and move clip edges by ≤ 15s, but edges are clamped inside the parent chapter. Any summary or reason that mentions a number or ticker missing from the video (`verifyGroundedClaims`) is dropped in favor of Pass 1. Any Gemini failure keeps Pass 1.
+* **FR-7.4 (Taxonomy):** Videos are classified into `sports`, `games`, `finance`, `tech`, `podcast_talk`, `education`, `entertainment` (YouTube category + keyword evidence, English and Indonesian). Each domain has its own scoring weights. The user can override the domain from the badge dropdown, which re-scores.
 
 ---
 

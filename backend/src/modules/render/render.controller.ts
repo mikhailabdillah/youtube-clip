@@ -3,7 +3,7 @@ import type { JobsService } from "../jobs/jobs.service.js";
 import { parseProcessDto, parseRenderDto } from "./dto/render.dto.js";
 import type { RenderService } from "./render.service.js";
 
-/** POST /api/render (selected clips), POST /api/process (legacy detect + render). Both return { jobId }. */
+/** POST /api/v1/clips/render (selected clips), POST /api/process (legacy detect + render). Both return { jobId }. */
 export class RenderController {
   readonly router = Router();
 
@@ -11,7 +11,7 @@ export class RenderController {
     private readonly renderService: RenderService,
     private readonly jobsService: JobsService
   ) {
-    this.router.post("/render", (req, res) => this.render(req, res));
+    this.router.post("/v1/clips/render", (req, res) => this.render(req, res));
     this.router.post("/process", (req, res) => this.process(req, res));
   }
 
@@ -21,7 +21,14 @@ export class RenderController {
       dto.videoId,
       `Render job queued for ${dto.clips.length} clip(s) of video ${dto.videoId}`,
       async (onProgress) => [
-        await this.renderService.renderSelectedClips(dto.videoId, dto.title, dto.clips, dto.cropMode, onProgress),
+        await this.renderService.renderSelectedClips(
+          dto.videoId,
+          dto.title,
+          dto.clips,
+          dto.cropMode,
+          onProgress,
+          dto.captionStyle
+        ),
       ]
     );
     res.json({ jobId: job.id });

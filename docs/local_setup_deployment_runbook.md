@@ -16,7 +16,10 @@ pnpm -v      # matches "packageManager" in package.json
 yt-dlp -U    # keep yt-dlp current; YouTube breaks old versions often
 deno --version   # JS runtime yt-dlp uses to solve YouTube's n/sig challenges
 ffmpeg -version && ffprobe -version
+ffmpeg -hide_banner -filters | grep -w ass   # libass, needed to burn in captions
 ```
+
+> **Captions need libass.** Homebrew's `ffmpeg` 9 is built without it, so local renders skip captions (the job log says so) and still produce clean MP4s. The Docker image's Debian `ffmpeg` has libass plus the caption fonts (`fonts-liberation`, `fonts-dejavu-core`, `fonts-crosextra-carlito`). For captions on macOS, use Docker or a libass-enabled ffmpeg build. Montserrat is not packaged in Debian bookworm; without its TTF, fontconfig falls back to DejaVu Sans.
 
 > **Why deno matters:** if yt-dlp prints `n challenge solving failed: Some formats may be missing`, video formats can disappear and only audio is left. The app now refuses those audio-only slices (the clip fails with a clear error) instead of writing an unplayable MP4. Fix it by updating yt-dlp (`yt-dlp -U`, or `brew upgrade yt-dlp`) and installing deno (`brew install deno`).
 
@@ -41,7 +44,7 @@ youtube-clipper/
         ├── poller.main.ts # Channel poller bootstrap (pnpm daemon)
         ├── app.module.ts  # Composition root: wires modules, mounts /api, serves clips + frontend/dist
         ├── common/        # config, exceptions, exception filter, utils
-        └── modules/       # youtube, detection, library, jobs, render, inspect, poller
+        └── modules/       # youtube, detection, captions, analysis, library, jobs, render, poller
                            # each: *.module.ts, *.controller.ts, *.service.ts, dto/, *.util.ts
 ```
 
@@ -68,6 +71,10 @@ youtube-clipper/
    PAD_BEFORE_SECONDS=15
    PAD_AFTER_SECONDS=25
    CROP_MODE=blur_bg   # blur_bg | pad_black | center | original (daemon default)
+
+   # Optional: Gemini refinement of summaries/scores (Pass 2). Empty = deterministic Pass 1 only.
+   GEMINI_API_KEY=
+   GEMINI_MODEL=gemini-flash-latest
 
    # Optional Anti-Block Settings (usually unnecessary on a local residential IP)
    YTDLP_COOKIES_PATH=./data/cookies.txt
