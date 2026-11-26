@@ -32,7 +32,7 @@ export interface AnalyzeResult extends Omit<DetectionResult, "context"> {
   availableCaptionLanguages: string[]; // Best first; the UI defaults to [0]
   videoSummary: string;
   chapterSummaries: ChapterSummary[];
-  recommendedClips: ClipCandidate[]; // Top N by clipScore, rank 1..N
+  recommendedClips: ClipCandidate[]; // Top N by clipScore, sorted by clipStart, rank 1..N
   scoredBy: "manual" | "gemini";
   chaptersBy: "creator" | "gemini" | null; // "gemini" = generated because the video had none (FR-7.5)
   aiCaptions: boolean; // Gemini transcribes clips whose video has no subtitles (FR-6.5)

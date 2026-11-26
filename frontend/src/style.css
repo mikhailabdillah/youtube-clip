@@ -391,11 +391,6 @@ body {
   font-weight: 500;
 }
 
-.active-cut-note {
-  color: var(--text-tertiary);
-  font-size: 0.8rem;
-}
-
 .checklist-items {
   display: flex;
   flex-direction: column;

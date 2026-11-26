@@ -199,7 +199,7 @@ test("TC-17 (v2.2 TC-09): summaries for every chapter and integer 0-100 scores i
   const rec = result.recommendedClips;
   assert.strictEqual(rec.length, 2);
   assert.deepStrictEqual(rec.map((c) => c.rank), [1, 2]);
-  assert.ok(rec[0].clipScore! >= rec[1].clipScore!);
+  assert.ok(rec[0].clipStart < rec[1].clipStart, "recommended clips are in video order");
   assert.ok(rec.every((c) => c.chapterIndex === 1), "the on-topic chapter wins");
   assert.ok(rec.every((c) => c.clipStart >= 0 && c.clipEnd <= 80));
   assert.match(rec[0].reason!, /Topic: /);
@@ -291,6 +291,10 @@ test("TC-19: recommended clips are every strong candidate, not a fixed TOP_N_CLI
     { ...parts[1], clipStart: 40, clipEnd: 80, clipScore: 90 },
   ];
   assert.strictEqual(pickRecommended(adjacent, 1).length, 2);
+  // Picked by score, returned in time order and ranked that way.
+  const ordered = pickRecommended(scored((i) => (i === 15 ? 95 : i === 2 ? 85 : i === 9 ? 75 : 10)), 3);
+  assert.deepStrictEqual(ordered.map((c) => c.clipStart), [80, 360, 600]);
+  assert.deepStrictEqual(ordered.map((c) => c.rank), [1, 2, 3]);
 });
 
 // "Langkah 2" pattern from a real video: a sentence end that is NOT the end of the thought ("Tapi ..." follows),

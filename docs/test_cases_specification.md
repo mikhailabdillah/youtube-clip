@@ -200,7 +200,7 @@ IDs in parentheses are the v2.2 brief's own TC numbers. v2.2 TC-01 = TC-01 here,
 
 ### TC-17: Whole-Video Summary & 0–100 Score (v2.2 TC-09)
 * **Input:** multi-chapter video with a transcript (`buildPass1Analysis`, or `POST /api/v1/videos/analyze`).
-* **Expected:** a summary for every chapter `1..N`, a domain taxonomy, an integer `clipScore` in `0..100` on every candidate, and `recommendedClips` sorted by score, ranked `1..N`, inside chapter bounds.
+* **Expected:** a summary for every chapter `1..N`, a domain taxonomy, an integer `clipScore` in `0..100` on every candidate, and `recommendedClips` sorted by `clipStart`, ranked `1..N`, inside chapter bounds.
 
 ### TC-18: Grounded Gemini Refinement
 * **Input:** a Gemini response that moves a clip past its chapter end, scores it `150`, and writes a summary citing `9000 tickers including NVDA`.
@@ -208,7 +208,7 @@ IDs in parentheses are the v2.2 brief's own TC numbers. v2.2 TC-01 = TC-01 here,
 
 ### TC-19: Recommended Clip Count Follows the Video, Not a Fixed 3
 * **Input:** 20 non-overlapping candidates: (a) 12 scoring ≥ 70, (b) 5 scoring ≥ 70, (c) none ≥ 70; `TOP_N_CLIPS = 3`.
-* **Expected:** (a) 10 clips (`MAX_RECOMMENDED_CLIPS`), all ≥ 70; (b) exactly 5; (c) exactly 3 (the `TOP_N_CLIPS` minimum). Neighbouring parts that share one boundary second both count (not an overlap).
+* **Expected:** (a) 10 clips (`MAX_RECOMMENDED_CLIPS`), all ≥ 70; (b) exactly 5; (c) exactly 3 (the `TOP_N_CLIPS` minimum). Neighbouring parts that share one boundary second both count (not an overlap). The picked clips come back in video order, ranked `1..N` that way.
 * **Regression:** before 2026-11-26 every video showed exactly 3 Recommended Clips, whatever its length.
 
 ### TC-20: Clips End Where the Conversation Finishes (Subtitle-Based)

@@ -71,17 +71,8 @@
             <div id="input-inspect-spinner" class="input-spinner" hidden></div>
           </form>
 
-          <!-- Configuration Controls: Duration & Crop Mode -->
+          <!-- Configuration Controls: Crop Mode -->
           <div class="omnibar-options">
-            <div class="option-group">
-              <span class="option-label">Cut Time:</span>
-              <button type="button" class="chip duration-chip" data-duration="10">10s</button>
-              <button type="button" class="chip duration-chip" data-duration="20">20s</button>
-              <button type="button" class="chip duration-chip" data-duration="30">30s</button>
-              <button type="button" class="chip duration-chip active" data-duration="40">40s</button>
-              <button type="button" class="chip duration-chip" data-duration="60">60s</button>
-              <button type="button" class="chip duration-chip" id="full-chapter-chip" data-duration="full">Full Chapter</button>
-            </div>
             <div class="option-group">
               <span class="option-label">Mobile Fit (9:16):</span>
               <button type="button" class="chip crop-chip active" data-crop="blur_bg" title="Keep 100% of video uncropped, centered on 9:16 mobile canvas with blurred background">Fit 9:16 (Blur BG)</button>
@@ -208,7 +199,6 @@
                   <input type="checkbox" id="master-select-all">
                   <span>Select all</span>
                 </label>
-                <span class="active-cut-note">Cut Range: <strong id="active-cut-label">40s</strong></span>
               </div>
               <div id="checklist-items" class="checklist-items"></div>
             </details>

@@ -14,10 +14,10 @@ This document defines the formal release and verification criteria for **Project
 
 ## AC-2: Chapter-First Detection & Multi-Part Splitting
 * **AC-2.1 (Chapter Priority):** When a video contains `meta.chapters` (1 to $N$ sections), the system selects `chapters` as the primary segmentation source even if `meta.heatmap` is also present or absent.
-* **AC-2.2 (Sequential Sub-Splitting):** Each chapter is subdivided from `start_time` to `end_time` into consecutive parts (`Part 1` to `Part M`) matching the user-selected `cutDurationSeconds` (`10s`, `20s`, `30s`, `40s`, `60s`).
+* **AC-2.2 (Sequential Sub-Splitting):** Each chapter is subdivided from `start_time` to `end_time` into consecutive parts (`Part 1` to `Part M`) matching `cutDurationSeconds` (default `40s`; the Web UI always uses the default, other values are API-only).
 * **AC-2.3 (Trailing Remainder Preservation):** When a chapter's length is not an exact multiple of `cutDurationSeconds`, the final part (`Part M`) preserves the exact remaining seconds of that chapter (e.g., `00:00–02:30` split at `40s` yields four clips: `00:00–00:40`, `00:40–01:20`, `01:20–02:00`, and `02:00–02:30` [30s]).
 * **AC-2.4 (Micro-Clip Merging):** Any trailing fragment shorter than `3 seconds` is merged into the preceding part rather than emitted as a standalone micro-clip.
-* **AC-2.5 (Full Chapter Mode):** Selecting `Full Chapter` (`cutDurationSeconds = null`) produces exactly 1 clip per chapter covering its full `[start_time, end_time]` span.
+* **AC-2.5 (Full Chapter Mode):** Sending `Full Chapter` via the API (`cutDurationSeconds = null`) produces exactly 1 clip per chapter covering its full `[start_time, end_time]` span.
 
 ---
 
@@ -60,7 +60,7 @@ This document defines the formal release and verification criteria for **Project
 
 ## AC-7: Summaries, Scoring & Recommended Clips (v2.2 AC-2.x)
 * **AC-7.1 (Splitting):** Covered by AC-2.2–AC-2.4 (`ceil(L / D)` parts; a final part under 3s merges into Part M-1). *(v2.2 AC-2.1)*
-* **AC-7.2 (Summary & Score):** `POST /api/v1/videos/analyze` returns a summary for every chapter `1..N` and an integer `clipScore` in `0..100` on every candidate in `clips`; `recommendedClips` are ranked `1..N`, highest score first, non-overlapping: at least `TOP_N_CLIPS`, plus every other candidate with `clipScore ≥ 70`, at most 10. *(v2.2 AC-2.2)*
+* **AC-7.2 (Summary & Score):** `POST /api/v1/videos/analyze` returns a summary for every chapter `1..N` and an integer `clipScore` in `0..100` on every candidate in `clips`; `recommendedClips` are picked by score, then listed and ranked `1..N` in video order (by `clipStart`), non-overlapping: at least `TOP_N_CLIPS`, plus every other candidate with `clipScore ≥ 70`, at most 10. *(v2.2 AC-2.2)*
 * **AC-7.2a (Finished conversations):** With subtitles and a fixed cut duration, no candidate ends right before a sentence that opens with a continuation word (`tapi`, `dan`, `but`, …) or right after a question, unless that is the chapter end. Reasons never show `Clean sentence finish` / `Dense speech` or filler words. *(TC-20, TC-21)*
 * **AC-7.3 (Grounded Gemini Refinement):** When Gemini runs, every returned `clipStart`/`clipEnd` stays inside its parent chapter, and summaries/reasons that mention numbers or tickers absent from the video are replaced by the Pass 1 text. *(v2.2 AC-2.3)*
 * **AC-7.5 (Gemini chapters):** With `GEMINI_API_KEY`, analyzing a video that has no creator chapters returns `source: "chapters"`, `chaptersBy: "gemini"`, chapters that start at 0, are ≥ 30s apart and end at the video duration, and a summary per chapter. Changing the cut duration reuses the same chapters (no second Gemini call). If Gemini fails, the response is the heatmap/chat/empty result it would have been without Gemini. *(TC-22)*

@@ -321,6 +321,8 @@ export function pickRecommended(
     if (picked.some((p) => c.clipStart < p.clipEnd - 1 && p.clipStart < c.clipEnd - 1)) continue;
     picked.push(c);
   }
+  // Picked by score, shown (and ranked) in video order.
+  picked.sort((a, b) => a.clipStart - b.clipStart);
   return picked.map((c, i) => ({ ...c, rank: i + 1 }));
 }
 
