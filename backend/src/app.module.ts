@@ -4,8 +4,9 @@ import express, { Router, type Express } from "express";
 import { config } from "./common/config/config.js";
 import { NotFoundException } from "./common/exceptions/http.exception.js";
 import { httpExceptionFilter } from "./common/filters/http-exception.filter.js";
+import { AnalysisModule } from "./modules/analysis/analysis.module.js";
+import { CaptionsModule } from "./modules/captions/captions.module.js";
 import { DetectionModule } from "./modules/detection/detection.module.js";
-import { InspectModule } from "./modules/inspect/inspect.module.js";
 import { JobsModule } from "./modules/jobs/jobs.module.js";
 import { LibraryModule } from "./modules/library/library.module.js";
 import { RenderModule } from "./modules/render/render.module.js";
@@ -20,8 +21,9 @@ export class AppModule {
   readonly detection = new DetectionModule();
   readonly library = new LibraryModule();
   readonly jobs = new JobsModule();
-  readonly render = new RenderModule(this.library, this.detection, this.youtube, this.jobs);
-  readonly inspect = new InspectModule(this.detection, this.youtube);
+  readonly captions = new CaptionsModule();
+  readonly render = new RenderModule(this.library, this.detection, this.youtube, this.jobs, this.captions);
+  readonly analysis = new AnalysisModule(this.detection, this.youtube, this.captions);
 
   createHttpApp(): Express {
     const app = express();
@@ -31,7 +33,7 @@ export class AppModule {
     app.use("/clips", express.static(config.outputDir, { maxAge: "1d", acceptRanges: true }));
 
     const api = Router();
-    for (const module of [this.inspect, this.render, this.jobs, this.library]) {
+    for (const module of [this.analysis, this.render, this.jobs, this.library]) {
       api.use(module.controller.router);
     }
     api.use(() => {

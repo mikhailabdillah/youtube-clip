@@ -1,0 +1,111 @@
+import type { CaptionCue } from "../captions/captions.types.js";
+import { MIN_PART_DURATION_SECONDS } from "../detection/clip-builder.util.js";
+import type { ChapterSegment, ClipCandidate } from "../detection/detection.types.js";
+import type { ChapterSummary, GeminiRefinement, KnowledgeGraph, Taxonomy } from "./analysis.types.js";
+import { cueText, extractKeywords, parentBounds, pickRecommended, tokenize, withRange } from "./analysis.util.js";
+
+/** Gemini may move a clip edge at most this far from its Pass 1 position. */
+export const MAX_EDGE_SHIFT_SECONDS = 15;
+
+/** "500.000", "500,000" and "500000" are the same claim. */
+export function normalizeNumber(raw: string): string {
+  return raw.replace(/[.,]/g, "").replace(/^0+(?=\d)/, "");
+}
+
+const NUMBER_PATTERN = /\d+(?:[.,]\d+)*/g;
+const TICKER_PATTERN = /\$?\b[A-Z][A-Z0-9]{1,5}\b/g;
+
+export function buildKnowledgeGraph(input: {
+  title: string;
+  description: string;
+  taxonomy: Taxonomy;
+  chapters: ChapterSegment[];
+  chapterKeywords: string[][];
+  cues: CaptionCue[] | null;
+}): KnowledgeGraph {
+  const transcript = cueText(input.cues, 0, Infinity);
+  const chapterTitles = input.chapters.map((c) => c.title).join(" ");
+  const source = [input.title, input.description, chapterTitles, transcript].join(" ");
+  return {
+    video: { title: input.title, domain: input.taxonomy.domain, subTopic: input.taxonomy.subTopic },
+    chapters: input.chapters.map((c, i) => ({
+      chapterIndex: i + 1,
+      title: c.title,
+      start: Math.floor(c.start_time),
+      end: Math.ceil(c.end_time),
+      keywords: input.chapterKeywords[i] ?? [],
+    })),
+    entities: [...new Set([...extractKeywords(`${input.title} ${chapterTitles}`, 10), ...extractKeywords(transcript, 15)])],
+    numbers: [...new Set((source.match(NUMBER_PATTERN) ?? []).map(normalizeNumber))],
+    vocabulary: new Set(tokenize(source)),
+  };
+}
+
+/**
+ * Flags numbers and ticker-like ALL-CAPS tokens in generated text that never appear in the video's
+ * own title, description, chapters or transcript (hallucinated stats, prices, tickers).
+ */
+export function verifyGroundedClaims(text: string, kg: KnowledgeGraph): { grounded: boolean; unsupported: string[] } {
+  const numbers = new Set(kg.numbers);
+  const unsupported = [
+    ...(text.match(NUMBER_PATTERN) ?? []).filter((n) => !numbers.has(normalizeNumber(n))),
+    ...(text.match(TICKER_PATTERN) ?? []).filter((t) => !kg.vocabulary.has(t.replace(/^\$/, "").toLowerCase())),
+  ];
+  return { grounded: unsupported.length === 0, unsupported };
+}
+
+export interface RefinedAnalysis {
+  subTopic: string;
+  videoSummary: string;
+  chapterSummaries: ChapterSummary[];
+  recommendedClips: ClipCandidate[];
+  rejected: string[]; // Ungrounded claims that were dropped (logged)
+}
+
+/**
+ * Merges Gemini's Pass 2 output into Pass 1. Anything ungrounded falls back to Pass 1; clip edges are
+ * clamped inside the parent chapter (and within MAX_EDGE_SHIFT_SECONDS of Pass 1); scores to 0..100.
+ */
+export function applyRefinement(
+  pass1: { subTopic: string; videoSummary: string; chapterSummaries: ChapterSummary[]; clips: ClipCandidate[]; recommendedClips: ClipCandidate[] },
+  refinement: GeminiRefinement,
+  kg: KnowledgeGraph,
+  opts: { topN: number; videoDuration: number }
+): RefinedAnalysis {
+  const rejected: string[] = [];
+  const grounded = (text: unknown): text is string => {
+    if (typeof text !== "string" || !text.trim()) return false;
+    const check = verifyGroundedClaims(text, kg);
+    if (!check.grounded) rejected.push(...check.unsupported);
+    return check.grounded;
+  };
+
+  const videoSummary = grounded(refinement.videoSummary) ? refinement.videoSummary.trim() : pass1.videoSummary;
+  const subTopic = grounded(refinement.subTopic) ? refinement.subTopic.trim() : pass1.subTopic;
+
+  const chapterSummaries = pass1.chapterSummaries.map((cs) => {
+    const refined = refinement.chapterSummaries?.find((r) => r.chapterIndex === cs.chapterIndex);
+    return refined && grounded(refined.summary) ? { ...cs, summary: refined.summary.trim() } : cs;
+  });
+
+  const refinedClips: ClipCandidate[] = [];
+  for (const r of refinement.clips ?? []) {
+    const base = Number.isInteger(r?.id) ? pass1.clips[r.id] : undefined;
+    if (!base) continue;
+    const [chStart, chEnd] = parentBounds(base, opts.videoDuration);
+    const lo = Math.max(chStart, base.clipStart - MAX_EDGE_SHIFT_SECONDS);
+    const hi = Math.min(chEnd, base.clipEnd + MAX_EDGE_SHIFT_SECONDS);
+    const start = Number.isFinite(r.clipStart) ? Math.min(hi, Math.max(lo, Math.floor(r.clipStart))) : base.clipStart;
+    const end = Number.isFinite(r.clipEnd) ? Math.min(hi, Math.max(lo, Math.ceil(r.clipEnd))) : base.clipEnd;
+    const ranged = end - start >= MIN_PART_DURATION_SECONDS ? withRange(base, start, end) : base;
+    const score = Math.round(Number(r.clipScore));
+    refinedClips.push({
+      ...ranged,
+      clipScore: Number.isFinite(score) ? Math.min(100, Math.max(0, score)) : base.clipScore,
+      reason: grounded(r.reason) ? r.reason.trim() : base.reason,
+    });
+  }
+
+  const recommendedClips = refinedClips.length ? pickRecommended(refinedClips, opts.topN) : pass1.recommendedClips;
+  return { subTopic, videoSummary, chapterSummaries, recommendedClips, rejected };
+}

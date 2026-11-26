@@ -28,6 +28,17 @@ export interface ClipCandidate {
   duration: number;
   formattedRange: string;
   hypeScore: number; // 1.0 for chapters; 0.0 - 1.0 for heatmap/live_chat
+  clipScore?: number; // 0-100 integer, set by the analysis module
+  reason?: string; // Why it scored that way, e.g. "Topic: saham, gaji • Clean sentence finish"
+}
+
+/** Extra yt-dlp metadata used by analysis (taxonomy, transcript language, heat per chapter). */
+export interface VideoContext {
+  categories: string[];
+  tags: string[];
+  description: string;
+  captionLanguages: string[]; // Best first: creator subs, then the "<lang>-orig" auto track
+  heatmap: HeatmapSegment[];
 }
 
 export interface DetectionResult {
@@ -38,6 +49,7 @@ export interface DetectionResult {
   message?: string; // "The videos doesnt have metadata yet" when source === "none"
   clips: ClipCandidate[];
   chapters?: ChapterSegment[];
+  context?: VideoContext;
 }
 
 export type CutDurationSetting = number | "full";

@@ -1,11 +1,22 @@
 // Application State
 let selectedCropMode = "blur_bg";
 let selectedCutDuration = 40; // 10, 20, 30, 40, 60, or "full"
-let currentInspectionData = null; // DetectionResult from /api/inspect
+let selectedDomainOverride = null; // null = auto-detected domain
+let currentInspectionData = null; // AnalyzeResult from /api/v1/videos/analyze
 let debounceTimer = null;
 let activeAbortController = null;
 let currentEventSource = null;
 let savedVideosList = [];
+const captionStyle = {
+  enabled: true,
+  language: "en",
+  fontFamily: "Liberation Sans",
+  fontSize: 64,
+  primaryColorHex: "#FFFFFF",
+  outlineColorHex: "#000000",
+  outlineWidth: 5,
+  marginBottom: 340,
+};
 
 // DOM Elements
 const clipForm = document.getElementById("clip-form");
@@ -26,9 +37,26 @@ const selectedClipsCount = document.getElementById("selected-clips-count");
 const totalSegmentsCount = document.getElementById("total-segments-count");
 const activeCutLabel = document.getElementById("active-cut-label");
 const masterSelectAll = document.getElementById("master-select-all");
-const checklistContainer = document.getElementById("preview-checklist-container");
 const checklistItems = document.getElementById("checklist-items");
 const previewEmptyState = document.getElementById("preview-empty-state");
+const analysisBody = document.getElementById("analysis-body");
+const domainSelect = document.getElementById("domain-select");
+const scoredByBadge = document.getElementById("scored-by-badge");
+const videoSummaryEl = document.getElementById("video-summary");
+const chapterSummariesDetails = document.getElementById("chapter-summaries-details");
+const chapterSummariesCount = document.getElementById("chapter-summaries-count");
+const chapterSummariesList = document.getElementById("chapter-summaries");
+const recommendedItems = document.getElementById("recommended-items");
+const allPartsTitle = document.getElementById("all-parts-title");
+
+const captionEnabledInput = document.getElementById("caption-enabled");
+const captionNote = document.getElementById("caption-note");
+const captionLanguageSelect = document.getElementById("caption-language");
+const captionFontSelect = document.getElementById("caption-font");
+const sizeChips = document.querySelectorAll(".size-chip");
+const colorSwatches = document.querySelectorAll(".swatch");
+const customColorInput = document.getElementById("caption-custom-color");
+const captionPreviewText = document.getElementById("caption-preview-text");
 
 const progressSection = document.getElementById("progress-section");
 const progressStageTitle = document.getElementById("progress-stage-title");
@@ -102,6 +130,97 @@ cropChips.forEach((chip) => {
   });
 });
 
+// Domain override: re-scores with that domain's rubric (cached server-side per domain)
+const DOMAIN_LABELS = {
+  sports: "Sports",
+  games: "Games",
+  finance: "Finance",
+  tech: "Tech",
+  podcast_talk: "Podcast / Talk",
+  education: "Education",
+  entertainment: "Entertainment",
+};
+domainSelect.addEventListener("change", () => {
+  selectedDomainOverride = domainSelect.value || null;
+  if (urlInput.value.trim()) inspectUrl(urlInput.value.trim());
+});
+
+// Caption Customization Panel
+const CAPTION_FONT_STACKS = {
+  "Liberation Sans": "'Liberation Sans', Arial, Helvetica, sans-serif",
+  "DejaVu Sans": "'DejaVu Sans', Verdana, sans-serif",
+  Montserrat: "Montserrat, Poppins, sans-serif",
+  "DejaVu Serif": "'DejaVu Serif', Georgia, serif",
+  "DejaVu Sans Mono": "'DejaVu Sans Mono', Menlo, Consolas, monospace",
+};
+
+function updateCaptionPreview() {
+  const style = captionPreviewText.style;
+  style.fontFamily = CAPTION_FONT_STACKS[captionStyle.fontFamily];
+  style.setProperty("--cap-size", captionStyle.fontSize);
+  style.setProperty("--cap-margin", captionStyle.marginBottom);
+  style.setProperty("--cap-outline", captionStyle.outlineWidth);
+  style.color = captionStyle.primaryColorHex;
+  captionPreviewText.hidden = !captionStyle.enabled;
+  for (const el of [captionLanguageSelect, captionFontSelect, customColorInput, ...sizeChips, ...colorSwatches]) {
+    el.disabled = !captionStyle.enabled;
+  }
+}
+
+function selectColor(hex) {
+  captionStyle.primaryColorHex = hex.toUpperCase();
+  colorSwatches.forEach((sw) => {
+    const on = sw.dataset.color === captionStyle.primaryColorHex;
+    sw.classList.toggle("active", on);
+    sw.setAttribute("aria-pressed", String(on));
+  });
+  updateCaptionPreview();
+}
+
+captionEnabledInput.addEventListener("change", () => {
+  captionStyle.enabled = captionEnabledInput.checked;
+  updateCaptionPreview();
+});
+captionLanguageSelect.addEventListener("change", () => {
+  captionStyle.language = captionLanguageSelect.value;
+});
+captionFontSelect.addEventListener("change", () => {
+  captionStyle.fontFamily = captionFontSelect.value;
+  updateCaptionPreview();
+});
+sizeChips.forEach((chip) => {
+  chip.addEventListener("click", () => {
+    sizeChips.forEach((c) => {
+      c.classList.toggle("active", c === chip);
+      c.setAttribute("aria-pressed", String(c === chip));
+    });
+    captionStyle.fontSize = Number(chip.dataset.size);
+    updateCaptionPreview();
+  });
+});
+colorSwatches.forEach((sw) => sw.addEventListener("click", () => selectColor(sw.dataset.color)));
+customColorInput.addEventListener("input", () => selectColor(customColorInput.value));
+updateCaptionPreview();
+
+// Languages come from the analyzed video, best first (creator subtitles, then the original auto track).
+function populateCaptionLanguages(languages) {
+  captionLanguageSelect.innerHTML = "";
+  for (const lang of languages) {
+    const opt = document.createElement("option");
+    opt.value = lang;
+    opt.textContent = lang;
+    captionLanguageSelect.appendChild(opt);
+  }
+  if (languages.length > 0) {
+    captionStyle.language = languages.includes(captionStyle.language) ? captionStyle.language : languages[0];
+    captionLanguageSelect.value = captionStyle.language;
+    captionNote.hidden = true;
+  } else {
+    captionNote.textContent = "This video has no subtitles yet. Clips will render without captions.";
+    captionNote.hidden = false;
+  }
+}
+
 // View library scroll
 viewHistoryBtn.addEventListener("click", () => {
   historySection.scrollIntoView({ behavior: "smooth" });
@@ -110,6 +229,7 @@ viewHistoryBtn.addEventListener("click", () => {
 // Input clear button
 clearInputBtn.addEventListener("click", () => {
   urlInput.value = "";
+  selectedDomainOverride = null;
   clearInputBtn.hidden = true;
   previewSection.hidden = true;
   currentInspectionData = null;
@@ -132,6 +252,7 @@ function handleUrlInput() {
     clearTimeout(debounceTimer);
     debounceTimer = null;
   }
+  selectedDomainOverride = null; // a different video gets its own detected domain
   if (activeAbortController) {
     activeAbortController.abort();
     activeAbortController = null;
@@ -167,15 +288,19 @@ async function inspectUrl(url) {
   activeAbortController = new AbortController();
 
   try {
-    const res = await fetch("/api/inspect", {
+    const res = await fetch("/api/v1/videos/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url, duration: selectedCutDuration }),
+      body: JSON.stringify({
+        url,
+        cutDurationSeconds: selectedCutDuration === "full" ? null : selectedCutDuration,
+        domainOverride: selectedDomainOverride,
+      }),
       signal: activeAbortController.signal,
     });
 
     if (!res.ok) {
-      throw new Error(`Inspect failed (${res.status})`);
+      throw new Error(`Analyze failed (${res.status})`);
     }
 
     const data = await res.json();
@@ -224,12 +349,14 @@ function renderPreview(data) {
   previewSourceBadge.textContent = badgeText;
   previewSourceBadge.className = badgeClass;
 
-  // FR-4: Empty State Check
+  // Empty State Check
   if (data.source === "none" || !data.clips || data.clips.length === 0) {
     previewEmptyState.querySelector(".empty-title").textContent =
       data.message || "The videos doesnt have metadata yet";
     previewEmptyState.hidden = false;
-    checklistContainer.hidden = true;
+    analysisBody.hidden = true;
+    domainSelect.hidden = true;
+    scoredByBadge.hidden = true;
     renderBtn.disabled = true;
     selectedClipsCount.textContent = "0";
     return;
@@ -237,9 +364,37 @@ function renderPreview(data) {
 
   // Valid Metadata Exists
   previewEmptyState.hidden = true;
-  checklistContainer.hidden = false;
-  renderBtn.disabled = false;
+  analysisBody.hidden = false;
 
+  // Domain badge + manual override
+  const detected = data.taxonomy?.domain;
+  domainSelect.hidden = !detected;
+  domainSelect.options[0].textContent = detected && !data.taxonomy.overridden ? `Auto · ${DOMAIN_LABELS[detected]}` : "Auto";
+  domainSelect.value = selectedDomainOverride ?? "";
+  domainSelect.title = data.taxonomy?.subTopic ? `Sub-topic: ${data.taxonomy.subTopic}` : "";
+  scoredByBadge.hidden = false;
+  scoredByBadge.textContent = data.scoredBy === "gemini" ? "Scored by Gemini" : "Scored on transcript";
+
+  // Section 1: summaries
+  videoSummaryEl.textContent = data.videoSummary || "";
+  const chapterSummaries = data.chapterSummaries || [];
+  chapterSummariesDetails.hidden = chapterSummaries.length === 0;
+  chapterSummariesCount.textContent = chapterSummaries.length;
+  chapterSummariesList.innerHTML = "";
+  for (const ch of chapterSummaries) {
+    const li = document.createElement("li");
+    li.innerHTML = `
+      <div class="chapter-summary-head">
+        <strong>${escapeHtml(ch.title)}</strong>
+        <span class="calculated-cut-pill">${escapeHtml(ch.formattedRange)}</span>
+      </div>
+      <p>${escapeHtml(ch.summary)}</p>
+    `;
+    chapterSummariesList.appendChild(li);
+  }
+
+  populateCaptionLanguages(data.availableCaptionLanguages || []);
+  allPartsTitle.textContent = data.source === "chapters" ? "All chapter parts" : "All candidates";
   totalSegmentsCount.textContent = data.clips.length;
   applyCurrentDurationToPreview();
 }
@@ -252,67 +407,87 @@ function switchDurationToDefault() {
   activeCutLabel.textContent = "40s";
 }
 
-// FR-2 & FR-3: Build checklist items from the server's candidates
+// One checklist row. `key` is "rec:<i>" (recommendedClips[i]) or "part:<i>" (clips[i]).
+function buildSegmentItem(candidate, key, checked) {
+  const item = document.createElement("label");
+  item.className = "segment-item";
+
+  const displayTitle = candidate.label || `Highlight #${candidate.rank}`;
+  const scoreBadge =
+    typeof candidate.clipScore === "number" ? `<span class="clip-score">${candidate.clipScore}/100</span>` : "";
+  const rawRangeText =
+    candidate.source === "chapters"
+      ? `Chapter: ${formatSeconds(candidate.rawStart)} - ${formatSeconds(candidate.rawEnd)}`
+      : `Peak: ${formatSeconds(candidate.peakTimestamp)}`;
+
+  item.innerHTML = `
+    <input type="checkbox" class="segment-checkbox" data-key="${key}" ${checked ? "checked" : ""}>
+    <div class="segment-info">
+      <div class="segment-title-row">
+        <span class="segment-rank">#${candidate.rank}</span>
+        <span class="segment-label">${escapeHtml(displayTitle)}</span>
+        ${scoreBadge}
+      </div>
+      <div class="segment-timing-row">
+        <span>${rawRangeText}</span>
+        <span>•</span>
+        <span class="calculated-cut-pill">Cut: ${escapeHtml(candidate.formattedRange)} (${candidate.duration}s)</span>
+      </div>
+      ${candidate.reason ? `<div class="segment-reason">${escapeHtml(candidate.reason)}</div>` : ""}
+    </div>
+  `;
+  item.querySelector(".segment-checkbox").addEventListener("change", updateSelectedClipsCount);
+  return item;
+}
+
+// Sections 2 & 3: recommended clips (pre-selected) and every candidate (opt-in), all from the server.
 function applyCurrentDurationToPreview() {
   if (!currentInspectionData || !currentInspectionData.clips) return;
 
   totalSegmentsCount.textContent = currentInspectionData.clips.length;
+  recommendedItems.innerHTML = "";
+  (currentInspectionData.recommendedClips || []).forEach((clip, i) => {
+    recommendedItems.appendChild(buildSegmentItem(clip, `rec:${i}`, true));
+  });
   checklistItems.innerHTML = "";
-
-  currentInspectionData.clips.forEach((candidate) => {
-
-    const item = document.createElement("label");
-    item.className = "segment-item";
-
-    const displayTitle = candidate.label || `Highlight #${candidate.rank}`;
-    const scoreBadge =
-      candidate.source === "chapters"
-        ? ""
-        : `<span class="clip-score">${Math.round(candidate.hypeScore * 100)}% Hype</span>`;
-
-    const rawRangeText =
-      candidate.source === "chapters"
-        ? `Chapter: ${formatSeconds(candidate.rawStart)} - ${formatSeconds(candidate.rawEnd)}`
-        : `Peak: ${formatSeconds(candidate.peakTimestamp)}`;
-
-    item.innerHTML = `
-      <input type="checkbox" class="segment-checkbox" data-rank="${candidate.rank}" checked>
-      <div class="segment-info">
-        <div class="segment-title-row">
-          <span class="segment-rank">#${candidate.rank}</span>
-          <span class="segment-label">${escapeHtml(displayTitle)}</span>
-          ${scoreBadge}
-        </div>
-        <div class="segment-timing-row">
-          <span>${rawRangeText}</span>
-          <span>•</span>
-          <span class="calculated-cut-pill">Cut: ${candidate.formattedRange} (${candidate.duration}s)</span>
-        </div>
-      </div>
-    `;
-
-    const cb = item.querySelector(".segment-checkbox");
-    cb.addEventListener("change", updateSelectedClipsCount);
-
-    checklistItems.appendChild(item);
+  currentInspectionData.clips.forEach((clip, i) => {
+    checklistItems.appendChild(buildSegmentItem(clip, `part:${i}`, false));
   });
 
-  masterSelectAll.checked = true;
+  masterSelectAll.checked = false;
   updateSelectedClipsCount();
 }
 
-// Master select all toggle
+// Select all applies to the "All parts" list only.
 masterSelectAll.addEventListener("change", () => {
-  const checkboxes = document.querySelectorAll(".segment-checkbox");
-  checkboxes.forEach((cb) => {
+  checklistItems.querySelectorAll(".segment-checkbox").forEach((cb) => {
     cb.checked = masterSelectAll.checked;
   });
   updateSelectedClipsCount();
 });
 
+// Recommended clip i and part j are the same moment when chapter + peak match (snapping only nudges edges).
+const momentKey = (c) => `${c.chapterIndex ?? ""}:${c.peakTimestamp}`;
+
+function getSelectedClips() {
+  if (!currentInspectionData) return [];
+  const selected = [];
+  for (const cb of document.querySelectorAll(".segment-checkbox:checked")) {
+    const [kind, idx] = cb.dataset.key.split(":");
+    const list = kind === "rec" ? currentInspectionData.recommendedClips : currentInspectionData.clips;
+    if (list?.[Number(idx)]) selected.push(list[Number(idx)]);
+  }
+  const seen = new Set();
+  return selected.filter((c) => {
+    const key = momentKey(c);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 function updateSelectedClipsCount() {
-  const checkboxes = document.querySelectorAll(".segment-checkbox:checked");
-  const count = checkboxes.length;
+  const count = getSelectedClips().length;
   selectedClipsCount.textContent = count;
   renderBtn.disabled = count === 0;
 }
@@ -330,20 +505,14 @@ renderBtn.addEventListener("click", () => {
 async function triggerRender() {
   if (!currentInspectionData || !currentInspectionData.clips) return;
 
-  const checkedRanks = Array.from(document.querySelectorAll(".segment-checkbox:checked")).map(
-    (cb) => Number(cb.getAttribute("data-rank"))
-  );
-
-  if (checkedRanks.length === 0) return;
-
-  const selectedClips = currentInspectionData.clips.filter((c) =>
-    checkedRanks.includes(c.rank)
-  );
+  const selectedClips = getSelectedClips();
+  if (selectedClips.length === 0) return;
 
   lastRenderMeta = {
     videoId: currentInspectionData.videoId,
     title: currentInspectionData.title,
     cropMode: selectedCropMode,
+    captionStyle: { ...captionStyle },
   };
   startRender(selectedClips);
 }
@@ -363,7 +532,7 @@ async function startRender(selectedClips) {
   progressSection.scrollIntoView({ behavior: "smooth" });
 
   try {
-    const res = await fetch("/api/render", {
+    const res = await fetch("/api/v1/clips/render", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...lastRenderMeta, clips: selectedClips }),
@@ -441,8 +610,9 @@ function connectJobStream(jobId) {
       loadSavedVideos();
 
       // Partial success: offer to retry only the clips that did not render.
-      const doneRanks = new Set(result.clips.map((c) => c.rank));
-      const missing = lastRenderClips.filter((c) => !doneRanks.has(c.rank));
+      // rank alone can repeat (recommended #1 vs part #1), so match on rank + start too.
+      const done = new Set(result.clips.map((c) => `${c.rank}:${c.clipStart}`));
+      const missing = lastRenderClips.filter((c) => !done.has(`${c.rank}:${c.clipStart}`));
       if (missing.length > 0) {
         lastRenderClips = missing;
         progressStageTitle.textContent = `Finished with ${missing.length} failed clip(s)`;

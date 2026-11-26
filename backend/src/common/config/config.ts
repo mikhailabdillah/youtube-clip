@@ -39,6 +39,10 @@ export const config = {
   // Rendering settings - defaults to "blur_bg" (9:16 mobile canvas without cropping)
   cropMode: ((process.env.CROP_MODE as CropMode) || "blur_bg") as CropMode,
 
+  // Optional Gemini refinement of clip scores/summaries (Pass 2). Empty key = deterministic Pass 1 only.
+  geminiApiKey: process.env.GEMINI_API_KEY ?? "",
+  geminiModel: process.env.GEMINI_MODEL || "gemini-flash-latest",
+
   // Optional anti-block settings
   cookiesPath: fromRoot(process.env.YTDLP_COOKIES_PATH ?? "data/cookies.txt"),
   proxyUrl: process.env.YTDLP_PROXY_URL ?? "",

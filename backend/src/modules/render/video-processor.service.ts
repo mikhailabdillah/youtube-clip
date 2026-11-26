@@ -1,10 +1,18 @@
-import { mkdir, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { config, getYtDlpAntiBlockArgs, type CropMode } from "../../common/config/config.js";
 import { execFileAsync } from "../../common/utils/exec.util.js";
 import { formatSeconds } from "../../common/utils/time.util.js";
+import { buildClipAssFile, sliceCuesForClip } from "../captions/caption-builder.util.js";
+import type { CaptionCue, CaptionStyleOptions } from "../captions/captions.types.js";
 import type { ClipCandidate } from "../detection/detection.types.js";
-import { buildOutputFilename, toFriendlyError, type RenderStage } from "./video-processor.util.js";
+import { buildOutputFilename, buildVideoFilterArgs, toFriendlyError, type RenderStage } from "./video-processor.util.js";
+
+/** Captions to burn into a clip: the video's full cue list (sliced per clip here) and the style. */
+export interface ClipCaptions {
+  cues: CaptionCue[];
+  style: CaptionStyleOptions;
+}
 
 /** Slice download (yt-dlp) + encode (ffmpeg). One instance per process so the render cap is global. */
 export class VideoProcessorService {
@@ -26,15 +34,28 @@ export class VideoProcessorService {
     }
   }
 
-  private async hasVideoStream(filePath: string): Promise<boolean> {
+  private libass?: Promise<boolean>;
+
+  /** Whether this ffmpeg build has the `ass` filter (Homebrew's ffmpeg 9 ships without libass). Checked once. */
+  hasLibass(): Promise<boolean> {
+    this.libass ??= execFileAsync("ffmpeg", ["-hide_banner", "-filters"]).then(
+      ({ stdout }) => /\sass\s+V->V/.test(stdout),
+      () => false
+    );
+    return this.libass;
+  }
+
+  /** Frame size of the first video stream, or null when the file has no video (audio-only slice). */
+  private async probeVideoSize(filePath: string): Promise<{ width: number; height: number } | null> {
     const { stdout } = await execFileAsync("ffprobe", [
       "-v", "error",
       "-select_streams", "v:0",
-      "-show_entries", "stream=codec_type",
+      "-show_entries", "stream=width,height",
       "-of", "csv=p=0",
       filePath,
     ]);
-    return stdout.trim().length > 0;
+    const [width, height] = stdout.trim().split(",").map(Number);
+    return width > 0 && height > 0 ? { width, height } : null;
   }
 
   /**
@@ -46,11 +67,12 @@ export class VideoProcessorService {
     videoId: string,
     clip: ClipCandidate,
     cropModeOverride?: CropMode,
-    onStage?: (stage: RenderStage) => void
+    onStage?: (stage: RenderStage) => void,
+    captions?: ClipCaptions
   ): Promise<string> {
     if (this.activeRenders >= VideoProcessorService.MAX_CONCURRENT_RENDERS) onStage?.("queued");
     return this.withRenderSlot(() =>
-      this.renderClip(videoUrl, videoId, clip, cropModeOverride ?? config.cropMode, onStage)
+      this.renderClip(videoUrl, videoId, clip, cropModeOverride ?? config.cropMode, onStage, captions)
     );
   }
 
@@ -59,7 +81,8 @@ export class VideoProcessorService {
     videoId: string,
     clip: ClipCandidate,
     cropMode: CropMode,
-    onStage?: (stage: RenderStage) => void
+    onStage?: (stage: RenderStage) => void,
+    captions?: ClipCaptions
   ): Promise<string> {
     const videoOutDir = join(config.outputDir, videoId);
     await mkdir(videoOutDir, { recursive: true });
@@ -67,6 +90,7 @@ export class VideoProcessorService {
     const finalFilename = buildOutputFilename(clip);
     const finalPath = join(videoOutDir, finalFilename);
     const rawPath = join(videoOutDir, finalFilename.replace(/\.mp4$/, "_raw.mp4"));
+    const assPath = join(videoOutDir, finalFilename.replace(/\.mp4$/, ".ass"));
 
     try {
       // 1. Download ONLY the target time window (stream copy, no re-encode: the mp4 edit list keeps
@@ -98,34 +122,25 @@ export class VideoProcessorService {
         throw toFriendlyError("Download", err);
       });
 
-      if (!(await this.hasVideoStream(rawPath))) {
+      const frame = await this.probeVideoSize(rawPath);
+      if (!frame) {
         throw new Error("YouTube only sent audio for this clip. Update yt-dlp and check that deno is installed.");
       }
 
-      // 2. Render MP4 via ffmpeg
-      onStage?.("encoding");
-      const ffmpegArgs = ["-y", "-hide_banner", "-loglevel", "error", "-i", rawPath];
-
-      if (cropMode === "blur_bg") {
-        // 9:16 mobile canvas: full uncropped video centered with blurred background.
-        // Blur at quarter size then upscale: looks the same, ~4x faster than blurring 1080x1920.
-        const filterComplex =
-          "[0:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,scale=1080:1920[bg];" +
-          "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg];" +
-          "[bg][fg]overlay=(W-w)/2:(H-h)/2[v]";
-        ffmpegArgs.push("-filter_complex", filterComplex, "-map", "[v]");
-      } else {
-        const vf =
-          cropMode === "pad_black"
-            ? // 9:16 mobile canvas: full uncropped video centered with black bars
-              "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black"
-            : cropMode === "center"
-              ? // 9:16 center crop (zooms and crops sides)
-                "crop=ih*(9/16):ih:(iw-ow)/2:0,scale=1080:1920:flags=lanczos"
-              : // "original": keep source aspect ratio, only force even dimensions for H.264
-                "scale=trunc(iw/2)*2:trunc(ih/2)*2";
-        ffmpegArgs.push("-vf", vf, "-map", "0:v:0");
+      // 2. Captions: slice + rebase this clip's cues into a sibling .ass file (removed in `finally`).
+      let assFileName: string | undefined;
+      const clipCues = captions ? sliceCuesForClip(captions.cues, clip.clipStart, clip.clipEnd) : [];
+      if (captions && clipCues.length > 0) {
+        // `original` keeps the source frame: match its aspect so libass does not stretch the text.
+        const playRes =
+          cropMode === "original" ? { width: Math.round((1920 * frame.width) / frame.height), height: 1920 } : undefined;
+        await writeFile(assPath, buildClipAssFile(clipCues, captions.style, playRes), "utf-8");
+        assFileName = basename(assPath);
       }
+
+      // 3. Render MP4 via ffmpeg
+      onStage?.("encoding");
+      const ffmpegArgs = ["-y", "-hide_banner", "-loglevel", "error", "-i", rawPath, ...buildVideoFilterArgs(cropMode, assFileName)];
 
       ffmpegArgs.push(
         "-map", "0:a:0?",
@@ -141,7 +156,7 @@ export class VideoProcessorService {
         finalPath
       );
 
-      await execFileAsync("ffmpeg", ffmpegArgs, { maxBuffer: 1024 * 1024 * 50 }).catch((err) => {
+      await execFileAsync("ffmpeg", ffmpegArgs, { cwd: videoOutDir, maxBuffer: 1024 * 1024 * 50 }).catch((err) => {
         throw toFriendlyError("Encoding", err);
       });
       return finalPath;
@@ -151,6 +166,7 @@ export class VideoProcessorService {
       throw err;
     } finally {
       await unlink(rawPath).catch(() => {});
+      await unlink(assPath).catch(() => {});
     }
   }
 }

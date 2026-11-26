@@ -1,4 +1,5 @@
 import { config } from "../../common/config/config.js";
+import { defaultCaptionStyleFor } from "../captions/caption-builder.util.js";
 import type { DetectionService } from "../detection/detection.service.js";
 import type { RenderService } from "../render/render.service.js";
 import type { YoutubeDataApiService } from "../youtube/youtube-data-api.service.js";
@@ -27,7 +28,7 @@ export class PollerService {
     const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
     console.log(`[Pipeline] Analyzing "${title}" (${videoId})...`);
 
-    const { clips } = await this.detection.detectHypeClips(videoUrl);
+    const { clips, context } = await this.detection.detectHypeClips(videoUrl);
     if (clips.length === 0) {
       return false;
     }
@@ -37,7 +38,8 @@ export class PollerService {
     console.table(selected);
 
     // Shared render path: bounded concurrency + meta.json, so poller clips show up in the Web UI library.
-    const result = await this.render.renderSelectedClips(videoId, title, selected);
+    const captionStyle = defaultCaptionStyleFor(context?.captionLanguages);
+    const result = await this.render.renderSelectedClips(videoId, title, selected, undefined, undefined, captionStyle);
     for (const clip of result.clips) console.log(`[Pipeline] Saved: ${clip.url}`);
 
     return true;

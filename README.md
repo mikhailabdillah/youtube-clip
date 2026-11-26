@@ -6,7 +6,9 @@ An automated, local-first YouTube engagement highlight extraction pipeline with 
 
 ## ✨ Features
 
-- **Web UI**: centered prompt bar with 300ms debounced auto-preview, per-clip checkboxes, cut-time chips (10–60s or Full Chapter), real-time SSE progress, in-browser playback and a saved library.
+- **Web UI**: centered prompt bar with 300ms debounced auto-analysis, video + chapter summaries, a domain badge (with override), **Recommended Clips** scored 0–100, an expandable list of every chapter part, cut-time chips (10–60s or Full Chapter), a caption style panel with a live 9:16 preview, real-time SSE progress, in-browser playback and a saved library.
+- **Burned-in captions**: creator subtitles first, YouTube auto-captions as fallback; rolling auto-captions are de-duplicated and rebased per clip, then burned in via `.ass` with your font, size (48–96px) and color. Needs an `ffmpeg` with libass (the Docker image has it; Homebrew's does not, so local renders skip captions).
+- **Scoring**: deterministic 0–100 score per candidate (speech density, clean sentence edges, chapter keywords, replay heat) with domain-specific weights (`sports`, `games`, `finance`, `tech`, `podcast_talk`, `education`, `entertainment`). With `GEMINI_API_KEY`, Gemini refines scores and summaries; anything citing numbers or tickers not in the video is discarded.
 - **Detection hierarchy** (`backend/src/modules/detection/`):
   1. **YouTube chapters**: each chapter is split into sequential parts (`Intro (Part 1/4)` …); remainders under 3s merge into the previous part.
   2. **Most Replayed heatmap**: local maxima ≥ 0.70, ≥ 60s apart.
@@ -15,7 +17,7 @@ An automated, local-first YouTube engagement highlight extraction pipeline with 
 - **Zero full-VOD downloads**: `yt-dlp --download-sections` fetches only the clip window. Audio-only slices are rejected, so every clip has a picture.
 - **Four layouts**: `blur_bg` (default), `pad_black`, `center` crop (all 1080×1920), or `original`. Output is H.264 `yuv420p` + AAC with `+faststart`, playable in every browser.
 - **Filenames**: `clip_{N}_{chapter}_part-{N}_{YYYYMMDDHHmmss}.mp4`.
-- **Docker & Compose ready**: Node.js 22, ffmpeg, yt-dlp and deno.
+- **Docker & Compose ready**: Node.js 22, ffmpeg (with libass), caption fonts, yt-dlp and deno.
 
 Full specs live in [`docs/`](docs/), and change history in [`logs/`](logs/).
 
@@ -78,7 +80,7 @@ pnpm typecheck
    - **Video URL**: `https://www.youtube.com/watch?v=...` or `https://youtu.be/...`
    - **Channel URL / Handle**: `@ChannelName` or `https://www.youtube.com/@ChannelName`
    - **Video ID / Channel ID**: `dQw4w9WgXcQ` or `UC...`
-3. Pick a **Cut Time** and a **Mobile Fit** layout, then tick the chapters/peaks you want.
+3. Pick a **Cut Time** and a **Mobile Fit** layout. Read the summaries, keep the pre-selected **Recommended Clips** or tick others under **All chapter parts**, and set the caption style.
 4. Click **Render Selected Clips** to watch real-time download and rendering progress.
 5. Watch the preview in the embedded 9:16 vertical player and download your MP4 clips!
 
@@ -92,7 +94,9 @@ pnpm typecheck
 | `YOUTUBE_API_KEY` | `""` | Optional for the Web UI; required for daemon mode |
 | `TARGET_CHANNEL_IDS` | `""` | Comma-separated `UC...` channel IDs for background polling daemon |
 | `POLL_INTERVAL_MINUTES` | `5` | Daemon polling frequency |
-| `TOP_N_CLIPS` | `3` | Default number of hype peaks to clip |
+| `TOP_N_CLIPS` | `3` | Number of hype peaks to clip, and of Recommended Clips |
+| `GEMINI_API_KEY` | `""` | Optional: enables Gemini refinement of scores and summaries |
+| `GEMINI_MODEL` | `gemini-flash-latest` | Gemini model used for refinement |
 | `MIN_HYPE_INTENSITY` | `0.70` | Local maxima minimum intensity threshold (0.0 to 1.0) |
 | `MIN_GAP_SECONDS` | `60` | Minimum separation between adjacent hype peaks |
 | `PAD_BEFORE_SECONDS` | `15` | Seconds to include before the hype peak |

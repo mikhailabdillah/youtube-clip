@@ -1,3 +1,4 @@
+import type { CaptionsModule } from "../captions/captions.module.js";
 import type { DetectionModule } from "../detection/detection.module.js";
 import type { JobsModule } from "../jobs/jobs.module.js";
 import type { LibraryModule } from "../library/library.module.js";
@@ -11,12 +12,19 @@ export class RenderModule {
   readonly renderService: RenderService;
   readonly controller: RenderController;
 
-  constructor(library: LibraryModule, detection: DetectionModule, youtube: YoutubeModule, jobs: JobsModule) {
+  constructor(
+    library: LibraryModule,
+    detection: DetectionModule,
+    youtube: YoutubeModule,
+    jobs: JobsModule,
+    captions: CaptionsModule
+  ) {
     this.renderService = new RenderService(
       this.videoProcessorService,
       library.libraryService,
       detection.detectionService,
-      youtube.youtubeDlService
+      youtube.youtubeDlService,
+      captions.captionsService
     );
     this.controller = new RenderController(this.renderService, jobs.jobsService);
   }

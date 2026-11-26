@@ -3,7 +3,7 @@
 Instructions for coding agents (Claude Code, Codex, Cursor, etc.) working in this repo.
 
 ## What this is
-**YouTube Hype Clipper**: a local-first Node.js/TypeScript tool that turns YouTube videos into short clips (9:16 by default). It inspects metadata with `yt-dlp`, picks segments (chapters → heatmap → live chat → empty), downloads only the needed time ranges, and renders with `ffmpeg`.
+**YouTube Hype Clipper**: a local-first Node.js/TypeScript tool that turns YouTube videos into short clips (9:16 by default). It inspects metadata with `yt-dlp`, picks segments (chapters → heatmap → live chat → empty), summarizes and scores them 0–100 (optionally refined by Gemini), downloads only the needed time ranges, and renders with `ffmpeg`, burning in styled captions.
 
 ## Read first
 The specs in `docs/` are the source of truth. Read the relevant one before changing behavior:
@@ -29,7 +29,7 @@ pnpm daemon       # channel poller (needs build, YOUTUBE_API_KEY, TARGET_CHANNEL
 ```
 If Docker already holds :3000: `PORT=3001 BACKEND_URL=http://localhost:3001 pnpm dev`.
 Add dependencies with `pnpm --filter backend add <pkg>@latest` (or `--filter frontend`); keep them on the latest version.
-System deps: `yt-dlp` (keep updated), `deno` (yt-dlp JS challenge solver), `ffmpeg` and `ffprobe`.
+System deps: `yt-dlp` (keep updated), `deno` (yt-dlp JS challenge solver), `ffmpeg` and `ffprobe`. Captions need `ffmpeg` with libass (Homebrew's lacks it and renders skip captions; the Docker image has it).
 
 ## Layout
 - `frontend/`: Vite, vanilla JS (`index.html`, `src/main.js`, `src/style.css`). Talks to the backend only through `/api` and `/clips`.
@@ -41,8 +41,9 @@ System deps: `yt-dlp` (keep updated), `deno` (yt-dlp JS challenge solver), `ffmp
   - `detection`: `DetectionService.detectHypeClips` (tiers + 15m cache); `clip-builder.util.ts` (pure)
   - `library`: `meta.json` index, `GET/DELETE /api/clips`
   - `jobs`: in-memory jobs + SSE (`/api/jobs/:id[/stream]`)
-  - `render`: `VideoProcessorService` (yt-dlp slice + ffmpeg, max 2 concurrent), `RenderService`, `/api/render`, `/api/process`
-  - `inspect`: `/api/inspect`
+  - `render`: `VideoProcessorService` (yt-dlp slice + captions + ffmpeg, max 2 concurrent), `RenderService`, `/api/v1/clips/render`, `/api/process`
+  - `captions`: `CaptionsService` (`.vtt` download, 15m cache), `caption-builder.util.ts` (VTT clean-up, rebasing, `.ass`, hex → ASS colors)
+  - `analysis`: `/api/v1/videos/analyze`; `analysis.util.ts` (summaries, taxonomy, 0–100 scoring), `grounding.util.ts` (Knowledge Graph, `verifyGroundedClaims`, Gemini clamping), `GeminiService` (optional)
   - `poller`: `PollerService` + `PollerStateRepository`
 
 ## NestJS-style conventions (backend)
@@ -56,9 +57,12 @@ System deps: `yt-dlp` (keep updated), `deno` (yt-dlp JS challenge solver), `ffmp
 ## Rules that matter
 - **Every clip must have video.** Never add a `yt-dlp -f` fallback that can resolve to audio-only (a bare `best`). Keep the `ffprobe` video-stream check and `-pix_fmt yuv420p`. See `logs/2026-11-25-video-playback-fix-and-docs-alignment.md`.
 - **Trust boundaries:** user input goes through `resolveInput()` before reaching yt-dlp. Pass `--` before URLs in yt-dlp args. Validate `videoId` with `isValidVideoId()` before using it in a path. Escape YouTube-supplied text before `innerHTML`.
-- **Clip logic lives on the server only.** The frontend displays the candidates `/api/inspect` returns; do not re-implement splitting in `frontend/src/main.js`.
-- **API contract:** `/api/inspect` returns `200` with `source: "none"` and `message` on inspection failures (the UI shows `message`); keep that when touching the inspect module.
+- **Clip logic lives on the server only.** The frontend displays the candidates, scores and recommendations `/api/v1/videos/analyze` returns; do not re-implement splitting or scoring in `frontend/src/main.js`.
+- **API contract:** `/api/v1/videos/analyze` returns `200` with `source: "none"` and `message` on analysis failures (the UI shows `message`); keep that when touching the analysis module.
+- **Captions never fail a render.** No subtitle track or no libass means a clean uncaptioned clip plus a job-log line. `captionStyle.fontFamily` and `language` are allowlisted in the DTO (they reach the `.ass` file and yt-dlp's regex `--sub-langs`).
+- **Gemini output is untrusted.** Everything goes through `applyRefinement()`: clamp to the parent chapter, clamp scores, drop ungrounded text. Gemini stays optional; Pass 1 must work alone.
 - Filenames follow `clip_{N}_{chapter}_part-{N}_{YYYYMMDDHHmmss}.mp4`.
+- The interactive CLI (`npm run clip` in the v2.2 brief) was removed on purpose on 2026-11-25; don't re-add it unless asked.
 - The user-facing empty message is exactly `The videos doesnt have metadata yet` (spec'd text, keep the typo).
 - ESM with `.js` import suffixes in TS. Use `execFile` with arg arrays, never a shell string.
 - `data/`, `clips/` and `.env` (repo root) are gitignored user data. Don't delete or rewrite them unless asked.

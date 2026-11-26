@@ -1,0 +1,54 @@
+import type { ClipCandidate, DetectionResult } from "../detection/detection.types.js";
+
+export const DOMAINS = ["sports", "games", "finance", "tech", "podcast_talk", "education", "entertainment"] as const;
+export type Domain = (typeof DOMAINS)[number];
+
+export interface Taxonomy {
+  domain: Domain;
+  subTopic: string;
+  overridden: boolean; // true when the user picked the domain (domainOverride)
+}
+
+export interface ChapterSummary {
+  chapterIndex: number; // 1-based
+  title: string;
+  formattedRange: string;
+  durationSeconds: number;
+  summary: string;
+}
+
+/** Relative weight of each Pass 1 signal. Signals without data (no transcript / no heat) drop out. */
+export interface ScoreWeights {
+  speech: number; // words per second
+  boundary: number; // starts/ends on a sentence or pause
+  topic: number; // chapter keyword alignment
+  heat: number; // Most Replayed heatmap / chat velocity
+}
+
+/** POST /api/v1/videos/analyze response. `clips` is every candidate (all chapter parts), each with clipScore. */
+export interface AnalyzeResult extends Omit<DetectionResult, "context"> {
+  taxonomy: Taxonomy | null;
+  hasCaptions: boolean;
+  availableCaptionLanguages: string[]; // Best first; the UI defaults to [0]
+  videoSummary: string;
+  chapterSummaries: ChapterSummary[];
+  recommendedClips: ClipCandidate[]; // Top N by clipScore, rank 1..N
+  scoredBy: "manual" | "gemini";
+}
+
+/** Structured output requested from Gemini (Pass 2). Everything is re-validated before use. */
+export interface GeminiRefinement {
+  subTopic?: string;
+  videoSummary?: string;
+  chapterSummaries?: Array<{ chapterIndex: number; summary: string }>;
+  clips?: Array<{ id: number; clipScore: number; clipStart: number; clipEnd: number; reason: string }>;
+}
+
+/** Per-video facts that Gemini output is checked against (verifyGroundedClaims). */
+export interface KnowledgeGraph {
+  video: { title: string; domain: Domain; subTopic: string };
+  chapters: Array<{ chapterIndex: number; title: string; start: number; end: number; keywords: string[] }>;
+  entities: string[];
+  numbers: string[]; // Normalized (digits only) numbers that appear in the source
+  vocabulary: Set<string>; // Every source token, lowercased; not sent to Gemini
+}
