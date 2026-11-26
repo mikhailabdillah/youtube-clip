@@ -21,26 +21,29 @@ RUN corepack enable && corepack prepare pnpm@12.23.0 --activate
 
 WORKDIR /app
 
-# Copy dependency manifests
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml* tsconfig.json ./
+# Workspace manifests first so the dependency layer is cached across source changes
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY backend/package.json ./backend/
+COPY frontend/package.json ./frontend/
+RUN pnpm install --frozen-lockfile
 
-# Install dependencies
-RUN pnpm install --frozen-lockfile --ignore-scripts
+# Sources
+COPY backend/tsconfig.json ./backend/
+COPY backend/src ./backend/src
+COPY frontend/index.html frontend/vite.config.js ./frontend/
+COPY frontend/src ./frontend/src
 
-# Copy source and public assets
-COPY src ./src
-COPY public ./public
-
-# Build TypeScript to dist/
+# backend/dist (tsc) + frontend/dist (vite); the backend serves frontend/dist in production
 RUN pnpm run build
 
-# Create mount points for clips and data
+# Mount points for clips and data
 RUN mkdir -p /app/clips /app/data
 
 EXPOSE 3000
 
-ENV PORT=3000 \
+ENV NODE_ENV=production \
+    PORT=3000 \
     OUTPUT_DIR=/app/clips \
     STATE_FILE=/app/data/poller-state.json
 
-CMD ["node", "dist/server.js"]
+CMD ["node", "backend/dist/main.js"]

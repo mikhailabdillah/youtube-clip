@@ -1,8 +1,8 @@
 import assert from "node:assert";
 import test from "node:test";
-import { buildClipsFromChapters, calculateCutBounds } from "../src/peakDetector.js";
-import { resolveInput } from "../src/pipeline.js";
-import { buildOutputFilename, sanitizeChapterTitle, toFriendlyError } from "../src/videoProcessor.js";
+import { buildClipsFromChapters, calculateCutBounds } from "../src/modules/detection/clip-builder.util.js";
+import { buildOutputFilename, sanitizeChapterTitle, toFriendlyError } from "../src/modules/render/video-processor.util.js";
+import { resolveInput } from "../src/modules/youtube/youtube-url.util.js";
 
 test("calculateCutBounds for heatmap with ratio 37.5% lead and 62.5% trail", () => {
   const bounds = calculateCutBounds("heatmap", 100, 300, 100, 300, 40);

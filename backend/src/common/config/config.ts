@@ -1,5 +1,14 @@
-import "dotenv/config";
 import { existsSync, statSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
+
+// Repo root (backend/src|dist/common/config -> ../../../..). Data paths and .env resolve from here,
+// so `pnpm --filter backend dev` (cwd = backend/) still uses ./clips, ./data and ./.env at the root.
+export const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
+dotenv.config({ path: resolve(ROOT_DIR, ".env"), quiet: true });
+
+const fromRoot = (p: string) => resolve(ROOT_DIR, p);
 
 function parseChannelIds(raw?: string): string[] {
   if (!raw) return [];
@@ -14,8 +23,10 @@ export type CropMode = "blur_bg" | "pad_black" | "original" | "center";
 export const config = {
   youtubeApiKey: process.env.YOUTUBE_API_KEY ?? "",
   targetChannelIds: parseChannelIds(process.env.TARGET_CHANNEL_IDS),
-  stateFile: process.env.STATE_FILE ?? "./data/poller-state.json",
-  outputDir: process.env.OUTPUT_DIR ?? "./clips",
+  port: Number(process.env.PORT ?? 3000),
+  stateFile: fromRoot(process.env.STATE_FILE ?? "data/poller-state.json"),
+  outputDir: fromRoot(process.env.OUTPUT_DIR ?? "clips"),
+  frontendDistDir: fromRoot("frontend/dist"),
   pollIntervalMs: Number(process.env.POLL_INTERVAL_MINUTES ?? 5) * 60 * 1000,
 
   // Peak detection settings
@@ -29,7 +40,7 @@ export const config = {
   cropMode: ((process.env.CROP_MODE as CropMode) || "blur_bg") as CropMode,
 
   // Optional anti-block settings
-  cookiesPath: process.env.YTDLP_COOKIES_PATH ?? "./data/cookies.txt",
+  cookiesPath: fromRoot(process.env.YTDLP_COOKIES_PATH ?? "data/cookies.txt"),
   proxyUrl: process.env.YTDLP_PROXY_URL ?? "",
 };
 
@@ -56,11 +67,4 @@ export function getYtDlpAntiBlockArgs(includeProxy = true): string[] {
   }
 
   return args;
-}
-
-export function formatSeconds(totalSeconds: number): string {
-  const hrs = Math.floor(totalSeconds / 3600);
-  const mins = Math.floor((totalSeconds % 3600) / 60);
-  const secs = Math.floor(totalSeconds % 60);
-  return [hrs, mins, secs].map((v) => String(v).padStart(2, "0")).join(":");
 }

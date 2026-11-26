@@ -58,13 +58,47 @@ INPUT LAYER (300ms Debounced Web UI / 5m Channel Poller)
 
 ---
 
+### 1.2 Code Organization (pnpm workspace)
+
+```text
+frontend/   Vite app (vanilla JS): index.html, src/main.js, src/style.css
+            dev: :5173, proxies /api and /clips to the backend (BACKEND_URL, default :3000)
+            prod: `vite build` -> frontend/dist, served by the backend
+backend/    Express 5 API, NestJS-style modules wired by hand (no decorators / reflect-metadata)
+  src/main.ts           HTTP bootstrap: new AppModule().createHttpApp().listen(PORT)
+  src/poller.main.ts    Poller bootstrap: reuses AppModule services, no HTTP
+  src/app.module.ts     Composition root: creates modules, mounts controllers under /api,
+                        serves /clips and frontend/dist, registers the exception filter
+  src/common/
+    config/             env config (paths resolve from the repo root), crop modes, yt-dlp anti-block args
+    exceptions/         HttpException, BadRequestException, NotFoundException
+    filters/            httpExceptionFilter (Express error middleware -> { error } JSON)
+    utils/              execFileAsync, formatSeconds
+  src/modules/<feature>/
+    <feature>.module.ts      creates the feature's services/controller from the modules it depends on
+    <feature>.controller.ts  Express Router; parses input with DTOs, calls the service
+    <feature>.service.ts     business logic (class instance = singleton per process)
+    dto/*.dto.ts             parse + validate request input, throw BadRequestException
+    *.util.ts / *.types.ts   pure helpers (unit-tested) and shared types
+```
+
+| Module | Responsibility | Depends on |
+| :--- | :--- | :--- |
+| `youtube` | URL/ID validation (`resolveInput`), yt-dlp channel lookup, Data API v3 | none |
+| `detection` | Tiered detection + 15m cache; chapter/peak clip builders | none |
+| `library` | `clips/<videoId>/meta.json`, list/delete (`/api/clips`) | none |
+| `jobs` | In-memory jobs, SSE fan-out (`/api/jobs`) | none |
+| `render` | `VideoProcessorService` (download + encode, limiter), batch render, `/api/render`, `/api/process` | library, detection, youtube, jobs |
+| `inspect` | Preview (`/api/inspect`) | detection, youtube |
+| `poller` | Channel polling daemon + JSON state repository | youtube, detection, render |
+
 ## 2. Core Data Structures (`TypeScript`)
 
 ```typescript
-// src/peakDetector.ts
+// backend/src/modules/detection/detection.types.ts
 export type DetectionSource = "chapters" | "heatmap" | "live_chat";
 export type CutDurationSetting = number | "full";        // "full" = Full Chapter mode
-// src/config.ts
+// backend/src/common/config/config.ts
 export type CropMode = "blur_bg" | "pad_black" | "original" | "center";
 
 export interface ChapterSegment {
@@ -112,7 +146,7 @@ export interface AiHighlightProvider {
   detectSegments(videoUrl: string, durationSeconds: number, clipDuration: number): Promise<ClipCandidate[]>;
 }
 
-// src/stateManager.ts
+// backend/src/modules/poller/poller-state.repository.ts
 export interface PendingStreamJob {
   channelId: string;
   title: string;
@@ -157,7 +191,7 @@ Every rendered clip is saved using the deterministic pattern:
 * **`part-{N}`:** 1-based part number within the chapter (`clip.partNumber ?? 1`, e.g., `part-1`, `part-2`).
 * **`{datetime}`:** All-numeric 14-digit timestamp formatted as `YYYYMMDDHHmmss` (e.g., `20261125160600`), containing digits `0–9` only with no hyphens, colons, or spaces.
 
-Implemented in `src/videoProcessor.ts` as `formatNumericDateTime()` and `buildOutputFilename()` (covered by TC-01/TC-02 in `test/peakDetector.test.ts`).
+Implemented in `backend/src/modules/render/video-processor.util.ts` as `formatNumericDateTime()` and `buildOutputFilename()` (covered by TC-01/TC-02 in `backend/test/clip-pipeline.test.ts`).
 
 
 ### 3.4 Slice Download & FFmpeg Rendering Profiles

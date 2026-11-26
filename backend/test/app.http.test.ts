@@ -1,0 +1,60 @@
+import assert from "node:assert";
+import { request } from "node:http";
+import type { AddressInfo } from "node:net";
+import { after, before, test } from "node:test";
+import { AppModule } from "../src/app.module.js";
+
+// Boots the real module graph on a random port; none of these requests reach yt-dlp or ffmpeg.
+let base = "";
+let close: () => void;
+
+before(async () => {
+  const server = new AppModule().createHttpApp().listen(0);
+  await new Promise((resolve) => server.once("listening", resolve));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  close = () => server.close();
+});
+after(() => close());
+
+const post = (path: string, body: unknown) =>
+  fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+test("POST /api/inspect rejects non-YouTube input as 200 + message (UI contract)", async () => {
+  const res = await post("/api/inspect", { url: "--exec=whoami" });
+  assert.strictEqual(res.status, 200);
+  const data = await res.json();
+  assert.strictEqual(data.source, "none");
+  assert.strictEqual(data.message, "Invalid YouTube URL or video ID");
+});
+
+test("POST /api/inspect without url is a 400 from the exception filter", async () => {
+  const res = await post("/api/inspect", {});
+  assert.strictEqual(res.status, 400);
+  assert.deepStrictEqual(await res.json(), { error: "Missing required 'url' or 'input' parameter" });
+});
+
+test("POST /api/render validates videoId and clip ranges", async () => {
+  assert.strictEqual((await post("/api/render", { videoId: "../../x", clips: [{}] })).status, 400);
+  const bad = await post("/api/render", { videoId: "dQw4w9WgXcQ", clips: [{ clipStart: 10, clipEnd: 5 }] });
+  assert.strictEqual(bad.status, 400);
+  assert.deepStrictEqual(await bad.json(), { error: "Invalid clip time range" });
+});
+
+test("DELETE /api/clips/.. is rejected (path traversal)", async () => {
+  // Raw path on purpose: fetch()/URL would normalize ".." away before sending.
+  const status = await new Promise<number | undefined>((resolve, reject) => {
+    const req = request(`${base}/api/clips/x`, { method: "DELETE", path: "/api/clips/.." }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on("error", reject).end();
+  });
+  assert.strictEqual(status, 400);
+});
+
+test("unknown jobs and routes are JSON 404s", async () => {
+  assert.strictEqual((await fetch(`${base}/api/jobs/nope`)).status, 404);
+  const res = await fetch(`${base}/api/does-not-exist`);
+  assert.strictEqual(res.status, 404);
+  assert.deepStrictEqual(await res.json(), { error: "Route not found" });
+});

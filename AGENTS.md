@@ -17,34 +17,51 @@ The specs in `docs/` are the source of truth. Read the relevant one before chang
 If your change makes a doc wrong, update the doc in the same change.
 
 ## Commands
+Run from the repo root (pnpm workspace: `backend/`, `frontend/`):
 ```bash
 pnpm install
-pnpm test                          # node:test + tsx, test/*.test.ts
-./node_modules/.bin/tsc --noEmit   # typecheck (npx fails: devEngines requires pnpm)
-pnpm run build                     # tsc -> dist/
-pnpm start                         # Web UI on :3000 (needs build)
-node --import tsx src/server.ts    # Web UI without a build step
-pnpm run daemon                    # channel poller (needs YOUTUBE_API_KEY, TARGET_CHANNEL_IDS)
+pnpm dev          # backend :3000 (tsx watch) + Vite :5173 (proxies /api, /clips)
+pnpm test         # backend node:test + tsx: unit + HTTP tests
+pnpm typecheck    # backend tsc --noEmit
+pnpm build        # backend tsc -> backend/dist, frontend vite build -> frontend/dist
+pnpm start        # backend serves API + frontend/dist on :3000 (needs build)
+pnpm daemon       # channel poller (needs build, YOUTUBE_API_KEY, TARGET_CHANNEL_IDS)
 ```
+If Docker already holds :3000: `PORT=3001 BACKEND_URL=http://localhost:3001 pnpm dev`.
+Add dependencies with `pnpm --filter backend add <pkg>@latest` (or `--filter frontend`); keep them on the latest version.
 System deps: `yt-dlp` (keep updated), `deno` (yt-dlp JS challenge solver), `ffmpeg` and `ffprobe`.
 
 ## Layout
-- `src/config.ts`: env config, `CropMode`, `getYtDlpAntiBlockArgs(includeProxy)`
-- `src/peakDetector.ts`: `detectHypeClips` (tiered detection + 15m cache), `buildClipsFromChapters`, `findTopHypePeaks`
-- `src/videoProcessor.ts`: `downloadAndCropClip` (render limiter, max 2), `buildOutputFilename`, ffmpeg profiles
-- `src/pipeline.ts`: `resolveInput` (input validation), `inspectVideo`, `renderSelectedClips` (appends `meta.json`)
-- `src/server.ts`: Express API + SSE, serves `public/` and `clips/`
-- `src/index.ts`: poller daemon; `src/youtubeApi.ts` and `src/stateManager.ts` support it
-- `public/`: vanilla JS Web UI (no build step)
+- `frontend/`: Vite, vanilla JS (`index.html`, `src/main.js`, `src/style.css`). Talks to the backend only through `/api` and `/clips`.
+- `backend/src/main.ts` / `poller.main.ts`: bootstraps (web server / poller daemon).
+- `backend/src/app.module.ts`: composition root. Creates modules, mounts controllers under `/api`, serves `/clips` and `frontend/dist`, registers the exception filter.
+- `backend/src/common/`: `config/` (env; paths resolve from the repo root), `exceptions/`, `filters/`, `utils/`.
+- `backend/src/modules/`:
+  - `youtube`: `resolveInput`/`isValidVideoId` (input validation), yt-dlp channel lookup, Data API
+  - `detection`: `DetectionService.detectHypeClips` (tiers + 15m cache); `clip-builder.util.ts` (pure)
+  - `library`: `meta.json` index, `GET/DELETE /api/clips`
+  - `jobs`: in-memory jobs + SSE (`/api/jobs/:id[/stream]`)
+  - `render`: `VideoProcessorService` (yt-dlp slice + ffmpeg, max 2 concurrent), `RenderService`, `/api/render`, `/api/process`
+  - `inspect`: `/api/inspect`
+  - `poller`: `PollerService` + `PollerStateRepository`
+
+## NestJS-style conventions (backend)
+- One folder per feature in `modules/`: `<name>.module.ts`, `<name>.controller.ts`, `<name>.service.ts`, `dto/<name>.dto.ts`, plus `*.util.ts` (pure, unit-tested) and `*.types.ts`.
+- **Module** = small class that instantiates its services/controller and receives the modules it depends on through its constructor. Register new modules in `AppModule`. No decorators, no reflect-metadata, no DI container.
+- **Controller** = class with a `router` (Express `Router`); routes are relative to `/api`. Controllers only parse input (via DTO functions) and call services.
+- **DTO** = `parseXxxDto(body)` that validates/coerces input and throws `BadRequestException`.
+- **Service** = class with the business logic; dependencies come in as `private readonly` constructor params. One instance per process (state like caches and the render limiter lives on the instance).
+- Errors: throw `HttpException` subclasses from `common/exceptions`; `httpExceptionFilter` turns them into `{ error }` JSON. Express 5 forwards async errors automatically.
 
 ## Rules that matter
 - **Every clip must have video.** Never add a `yt-dlp -f` fallback that can resolve to audio-only (a bare `best`). Keep the `ffprobe` video-stream check and `-pix_fmt yuv420p`. See `logs/2026-11-25-video-playback-fix-and-docs-alignment.md`.
 - **Trust boundaries:** user input goes through `resolveInput()` before reaching yt-dlp. Pass `--` before URLs in yt-dlp args. Validate `videoId` with `isValidVideoId()` before using it in a path. Escape YouTube-supplied text before `innerHTML`.
-- **Clip logic lives on the server only.** The frontend displays the candidates `/api/inspect` returns; do not re-implement splitting in `public/app.js`.
+- **Clip logic lives on the server only.** The frontend displays the candidates `/api/inspect` returns; do not re-implement splitting in `frontend/src/main.js`.
+- **API contract:** `/api/inspect` returns `200` with `source: "none"` and `message` on inspection failures (the UI shows `message`); keep that when touching the inspect module.
 - Filenames follow `clip_{N}_{chapter}_part-{N}_{YYYYMMDDHHmmss}.mp4`.
 - The user-facing empty message is exactly `The videos doesnt have metadata yet` (spec'd text, keep the typo).
 - ESM with `.js` import suffixes in TS. Use `execFile` with arg arrays, never a shell string.
-- `data/`, `clips/` and `.env` are gitignored user data. Don't delete or rewrite them unless asked.
+- `data/`, `clips/` and `.env` (repo root) are gitignored user data. Don't delete or rewrite them unless asked.
 
 ## Change logs (required)
 Every feature added or adjusted, and every non-trivial fix, gets a markdown file in `logs/`:

@@ -1,17 +1,18 @@
 {
   "name": "youtube-clipper",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "scripts": {
-    "build": "tsc",
-    "start": "node dist/server.js",
-    "daemon": "node dist/index.js",
-    "test": "node --import tsx --test test/*.test.ts"
-  },
-  "keywords": [],
-  "author": "",
+  "private": true,
+  "description": "Local-first YouTube clipper: Express backend (NestJS-style modules) + Vite frontend",
   "license": "ISC",
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm -r --parallel run dev",
+    "build": "pnpm -r run build",
+    "start": "pnpm --filter backend start",
+    "daemon": "pnpm --filter backend daemon",
+    "test": "pnpm --filter backend test",
+    "typecheck": "pnpm --filter backend typecheck"
+  },
   "devEngines": {
     "packageManager": {
       "name": "pnpm",
@@ -19,16 +20,5 @@
       "onFail": "download"
     }
   },
-  "packageManager": "pnpm@12.23.0",
-  "type": "module",
-  "devDependencies": {
-    "@types/express": "^5.0.6",
-    "@types/node": "^26.6.6",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
-  },
-  "dependencies": {
-    "dotenv": "^18.0.10",
-    "express": "^5.3.0"
-  }
+  "packageManager": "pnpm@12.23.0"
 }

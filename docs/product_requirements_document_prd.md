@@ -22,8 +22,8 @@ Rather than downloading multi-gigabyte source files or requiring manual scrubbin
 3. **SaaS / Multi-User Platform (Scale Tier):** Serves 1–5 concurrent beta users on a single VPS, scaling up to 10,000 registered users with cloud object storage (Cloudflare R2) and optional Google Drive export.
 
 ### 2.2 Supported Input & Execution Modes
-* **Mode A — Local Web UI (`src/server.ts`, `pnpm start`):** Browser interface (`http://localhost:3000`) featuring a **300ms debounced URL input** that fetches and displays available chapters/peaks immediately upon pasting, with checkboxes for clip selection, cut duration chips, crop mode chips, a saved library, and in-browser MP4 preview/download. Requires zero `.env` configuration or API keys. Also accepts a channel URL/handle (uses the channel's latest video).
-* **Mode B — Automated Channel Poller (`src/index.ts`, `pnpm run daemon`):** Background worker polling target channels via YouTube Data API v3 every 5 minutes to catch newly ended live streams; renders the top `TOP_N_CLIPS` candidates into the same library.
+* **Mode A — Local Web UI (`frontend/` Vite app + `backend/` Express API; `pnpm dev` → `http://localhost:5173`, or `pnpm start` after `pnpm build` → `http://localhost:3000`):** Browser interface featuring a **300ms debounced URL input** that fetches and displays available chapters/peaks immediately upon pasting, with checkboxes for clip selection, cut duration chips, crop mode chips, a saved library, and in-browser MP4 preview/download. Requires zero `.env` configuration or API keys. Also accepts a channel URL/handle (uses the channel's latest video).
+* **Mode B — Automated Channel Poller (`backend/src/poller.main.ts`, `pnpm daemon`):** Background worker polling target channels via YouTube Data API v3 every 5 minutes to catch newly ended live streams; renders the top `TOP_N_CLIPS` candidates into the same library.
 
 ---
 
@@ -35,7 +35,7 @@ Rather than downloading multi-gigabyte source files or requiring manual scrubbin
 * **FR-1.3 (Preview Display):** Upon inspection, the UI must display the video title, detection source (`chapters`, `heatmap`, or `live_chat`), and a structured list/table of all generated clip candidates (Part numbers, labels, timestamp ranges, and durations) *before* downloading any video stream.
 
 ### FR-2: Prioritized Detection & Segmentation Hierarchy
-The metadata and segmentation engine (`src/peakDetector.ts`) must evaluate sources in the following strict priority order:
+The metadata and segmentation engine (`backend/src/modules/detection/`) must evaluate sources in the following strict priority order:
 
 1. **Priority 1 — YouTube Chapters (`meta.chapters`) with Multi-Part Splitting:**
    * Extract creator-defined or YouTube auto-generated chapters (`1..N`).

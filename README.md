@@ -7,7 +7,7 @@ An automated, local-first YouTube engagement highlight extraction pipeline with 
 ## ✨ Features
 
 - **Web UI**: centered prompt bar with 300ms debounced auto-preview, per-clip checkboxes, cut-time chips (10–60s or Full Chapter), real-time SSE progress, in-browser playback and a saved library.
-- **Detection hierarchy** (`src/peakDetector.ts`):
+- **Detection hierarchy** (`backend/src/modules/detection/`):
   1. **YouTube chapters**: each chapter is split into sequential parts (`Intro (Part 1/4)` …); remainders under 3s merge into the previous part.
   2. **Most Replayed heatmap**: local maxima ≥ 0.70, ≥ 60s apart.
   3. **Live chat replay velocity**: NDJSON stream-parsed into 10s buckets, SuperChats weighted 3×, `[1,2,1]` smoothing.
@@ -40,34 +40,40 @@ Clips will be saved to `./clips/` and state to `./data/` on your host machine.
 ## 💻 Local Development
 
 ### Requirements
-- **Node.js**: v20+ (v22 LTS recommended)
+- **Node.js**: v22.12+ (required by Vite 8)
 - **pnpm**: v10+ / v12+
 - **ffmpeg** and **ffprobe**: installed on host system
 - **yt-dlp** (keep it updated) and **deno** (yt-dlp needs a JS runtime for YouTube challenges)
 
+### Project layout
+A pnpm workspace with two packages:
+- **`backend/`**: Express 5 API organized like NestJS (feature modules with controller / service / DTO files, common exceptions and an exception filter, wired in `app.module.ts`).
+- **`frontend/`**: Vite app (vanilla JS). In dev it proxies `/api` and `/clips` to the backend; in production the backend serves its `dist/`.
+
 ### Setup & Run
 ```bash
-# 1. Install dependencies
+# 1. Install dependencies (both packages)
 pnpm install
 
-# 2. Build TypeScript
-pnpm run build
+# 2. Develop: API on :3000 (auto-reload) + UI on http://localhost:5173 (hot reload)
+pnpm dev
 
-# 3. Start the Gemini-style Web UI (Port 3000)
-pnpm start
+# 3. Or run production-style: one server on http://localhost:3000
+pnpm build && pnpm start
 
-# 4. (Optional) Run the background polling daemon
-pnpm run daemon
+# 4. (Optional) Background channel poller
+pnpm daemon
 
-# 5. Unit tests
+# 5. Tests and typecheck
 pnpm test
+pnpm typecheck
 ```
 
 ---
 
 ## 🌐 Web Interface Usage
 
-1. Navigate to `http://localhost:3000`.
+1. Open `http://localhost:5173` (`pnpm dev`) or `http://localhost:3000` (`pnpm start` / Docker).
 2. In the centered prompt bar, paste any:
    - **Video URL**: `https://www.youtube.com/watch?v=...` or `https://youtu.be/...`
    - **Channel URL / Handle**: `@ChannelName` or `https://www.youtube.com/@ChannelName`
