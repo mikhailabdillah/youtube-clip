@@ -26,23 +26,23 @@ ffmpeg -version && ffprobe -version
 youtube-clipper/
 ├── AGENTS.md / CLAUDE.md  # Instructions for coding agents
 ├── .env                   # Local config (copy from .env.example)
-├── package.json           # Scripts: build, start, daemon, test
+├── package.json           # Workspace scripts: dev, build, start, daemon, test, typecheck
+├── pnpm-workspace.yaml    # packages: backend, frontend
 ├── Dockerfile / docker-compose.yml
 ├── docs/                  # PRD, technical spec, runbook, acceptance criteria, test cases
 ├── logs/                  # One markdown change log per feature/fix (YYYY-MM-DD-slug.md)
 ├── data/                  # poller-state.json & optional cookies.txt (gitignored)
 ├── clips/                 # Rendered MP4s + meta.json per video (gitignored)
-├── public/                # Web UI (index.html, app.js, style.css)
-├── test/                  # node:test unit tests (pnpm test)
-└── src/
-    ├── config.ts          # Env config, crop modes, anti-block yt-dlp args
-    ├── stateManager.ts    # Poller JSON state persistence
-    ├── youtubeApi.ts      # YouTube Data API v3 channel discovery (2 units/poll)
-    ├── peakDetector.ts    # Chapter splitter + Heatmap + Live Chat fallback + 15m cache
-    ├── videoProcessor.ts  # Slice downloader, ffmpeg renderer, filenames, render limiter
-    ├── pipeline.ts        # Input validation, inspect, render batch, library meta.json
-    ├── server.ts          # Express Web UI + REST/SSE API
-    └── index.ts           # Background channel poller (daemon)
+├── frontend/              # Vite app: index.html, src/main.js, src/style.css, vite.config.js
+└── backend/               # Express API, NestJS-style modules
+    ├── test/              # node:test unit + HTTP tests (pnpm test)
+    └── src/
+        ├── main.ts        # Web server bootstrap
+        ├── poller.main.ts # Channel poller bootstrap (pnpm daemon)
+        ├── app.module.ts  # Composition root: wires modules, mounts /api, serves clips + frontend/dist
+        ├── common/        # config, exceptions, exception filter, utils
+        └── modules/       # youtube, detection, library, jobs, render, inspect, poller
+                           # each: *.module.ts, *.controller.ts, *.service.ts, dto/, *.util.ts
 ```
 
 ### 1.3 Installation & Configuration
@@ -76,18 +76,24 @@ youtube-clipper/
 
 ### 1.4 Running Locally
 
-* **Local Web UI** (`http://localhost:3000`, 300ms debounced paste inspection). Run `pnpm run build` first:
+* **Development** (backend with auto-reload on `:3000`, Vite UI with hot reload on `http://localhost:5173`, which proxies `/api` and `/clips` to the backend):
 
   ```bash
-  pnpm start
+  pnpm dev
   ```
 
-  For development without a build step: `node --import tsx src/server.ts`.
+  If port 3000 is taken (e.g. by the Docker container), run the backend elsewhere: `PORT=3001 BACKEND_URL=http://localhost:3001 pnpm dev`.
 
-* **Automated Channel Poller** (requires `YOUTUBE_API_KEY` and `TARGET_CHANNEL_IDS`, after `pnpm run build`):
+* **Production-style local run** (one process on `http://localhost:3000` serving the API and the built UI):
 
   ```bash
-  pnpm run daemon
+  pnpm build && pnpm start
+  ```
+
+* **Automated Channel Poller** (requires `YOUTUBE_API_KEY` and `TARGET_CHANNEL_IDS`, after `pnpm build`):
+
+  ```bash
+  pnpm daemon
   ```
 
 * **Unit tests:**
@@ -112,7 +118,7 @@ Use a Debian-slim Node.js 22 image (`node:22-bookworm-slim`) rather than Alpine 
 See the files in the repo root (they are the source of truth). Key points:
 * Base image `node:22-bookworm-slim` with `ffmpeg`, `python3` and the latest `yt-dlp` binary.
 * `deno` is copied from `denoland/deno:bin` so yt-dlp can solve YouTube's JS challenges (without it, downloads can come back audio-only).
-* pnpm via corepack, `pnpm install --frozen-lockfile`, `pnpm run build`, then `node dist/server.js` on port 3000.
+* pnpm via corepack, workspace `pnpm install --frozen-lockfile`, `pnpm build` (backend `tsc` + frontend `vite build`), then `node backend/dist/main.js` on port 3000, which serves both the API and `frontend/dist`.
 * Compose mounts `./clips` and `./data`, reads `.env` if present, and restarts `unless-stopped`.
 
 ### 2.4 Exporting `cookies.txt` Safely for VPS Use

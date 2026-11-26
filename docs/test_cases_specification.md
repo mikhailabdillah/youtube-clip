@@ -1,6 +1,6 @@
 # Test Cases Specification
 
-Automated coverage: `pnpm test` runs `test/peakDetector.test.ts` (TC-01, TC-02, TC-03, TC-07 and chapter edge cases).
+Automated coverage: `pnpm test` runs `backend/test/clip-pipeline.test.ts` (TC-01, TC-02, TC-03, TC-07, chapter edge cases, error formatting) and `backend/test/app.http.test.ts` (HTTP contract, validation, TC-09c path traversal, 404s).
 
 **Project:** Project Clipping (`youtube-hype-clipper`)  
 **Scope:** Unit Tests, Integration Tests, Edge Cases, and End-to-End Verification  
@@ -96,7 +96,7 @@ Automated coverage: `pnpm test` runs `test/peakDetector.test.ts` (TC-01, TC-02, 
 ## 3. Input Validation & 300ms Debounce UI Tests
 
 ### TC-07: Multi-Format YouTube URL Extraction
-* **Objective:** Verify `resolveInput()` (`src/pipeline.ts`) accurately extracts 11-character IDs across all supported URL formats and rejects everything else before `yt-dlp` runs.
+* **Objective:** Verify `resolveInput()` (`backend/src/modules/youtube/youtube-url.util.ts`) accurately extracts 11-character IDs across all supported URL formats and rejects everything else before `yt-dlp` runs.
 * **Test Inputs:**
   * `https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s` $\rightarrow$ `dQw4w9WgXcQ`
   * `https://youtu.be/dQw4w9WgXcQ?si=abc123` $\rightarrow$ `dQw4w9WgXcQ`

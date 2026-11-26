@@ -25,7 +25,7 @@ This document defines the formal release and verification criteria for **Project
 * **AC-3.1 (Heatmap Fallback):** When `meta.chapters` is empty/null and `meta.heatmap` is populated, the system detects local maxima $\ge 0.70$ intensity separated by at least `60s` and pads timestamps cleanly within `[0, videoDuration]`.
 * **AC-3.2 (Live Chat Replay Fallback):** When both `meta.chapters` and `meta.heatmap` are empty/null, the system attempts to download `.live_chat.json`, stream-parses it into 10-second buckets with `[1, 2, 1]` smoothing, and extracts top velocity peaks.
 * **AC-3.3 (Empty Metadata Message):** When a freshly uploaded video has no chapters, no heatmap, and no live chat replay, the system returns `clips: []` and displays the exact user-facing message: **`"The videos doesnt have metadata yet"`** without crashing or hanging.
-* **AC-3.4 (Future AI Hook Readiness):** The peak detection pipeline exposes a modular hook point for future AI/transcript/audio analysis without modifying `videoProcessor.ts` or the Web UI / poller callers.
+* **AC-3.4 (Future AI Hook Readiness):** The peak detection pipeline exposes a modular hook point for future AI/transcript/audio analysis without modifying `VideoProcessorService` or the Web UI / poller callers.
 
 ---
 

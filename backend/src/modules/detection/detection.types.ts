@@ -1,0 +1,59 @@
+export interface ChapterSegment {
+  start_time: number;
+  end_time: number;
+  title: string;
+}
+
+export interface HeatmapSegment {
+  start_time: number;
+  end_time: number;
+  value: number;
+}
+
+export type DetectionSource = "chapters" | "heatmap" | "live_chat";
+
+export interface ClipCandidate {
+  rank: number;
+  source: DetectionSource;
+  label?: string; // Display label, e.g. "Intro (Part 1/4)"
+  chapterTitle?: string; // Raw chapter title, or the source name for heatmap/live_chat (used in filenames)
+  chapterIndex?: number; // 1-based, chapters only
+  partNumber?: number; // 1-based part within the chapter
+  totalParts?: number;
+  peakTimestamp: number;
+  rawStart: number; // Original chapter start or peak center
+  rawEnd: number; // Original chapter end or video duration
+  clipStart: number;
+  clipEnd: number;
+  duration: number;
+  formattedRange: string;
+  hypeScore: number; // 1.0 for chapters; 0.0 - 1.0 for heatmap/live_chat
+}
+
+export interface DetectionResult {
+  videoId: string;
+  title: string;
+  duration: number;
+  source: DetectionSource | "none";
+  message?: string; // "The videos doesnt have metadata yet" when source === "none"
+  clips: ClipCandidate[];
+  chapters?: ChapterSegment[];
+}
+
+export type CutDurationSetting = number | "full";
+
+export interface DetectionOptions {
+  topNClips?: number;
+  minIntensity?: number;
+  minGapSeconds?: number;
+  cutDuration?: CutDurationSetting;
+}
+
+// [ON HOLD - Future AI Integration]
+export interface AiHighlightProvider {
+  detectSegments(
+    videoUrl: string,
+    durationSeconds: number,
+    clipDuration: number
+  ): Promise<ClipCandidate[]>;
+}
