@@ -9,7 +9,8 @@ import type {
   VideoContext,
 } from "../detection/detection.types.js";
 import type { ChapterSummary, Domain, RecommendMode, ScoreWeights, Taxonomy } from "./analysis.types.js";
-import { fitMoment, type MomentWindow } from "./moments.util.js";
+import type { HookTransition } from "../detection/detection.types.js";
+import { fitMoment, MAX_HOOK_SECONDS, type MomentWindow } from "./moments.util.js";
 import { buildPostCaption } from "./post-caption.util.js";
 import { DOMAINS } from "./analysis.types.js";
 import {
@@ -110,6 +111,8 @@ export interface DomainRubric {
   ontology: string;
   mode: RecommendMode;
   moment?: MomentWindow; // "moment" mode: how much to keep around the event
+  partSeconds?: number; // "topic" mode: target part length when the request sets none (else 40)
+  hook?: HookTransition; // Topic mode: give every part a hook preview, cut to the clip with this transition
 }
 
 const words = (list: string) => list.trim().split(/\s+/);
@@ -134,7 +137,7 @@ export const DOMAIN_RUBRICS: Record<Domain, DomainRubric> = {
     ontology: "Entities: games, players, in-game events. Best clips: clutch plays, big wins, epic fails, funny reactions.",
     mode: "moment",
     // ~1 minute: the set-up, the moment, and the streamer's reaction until they finish talking (30-60s after).
-    moment: { before: 20, after: 40, endOnThought: true, hook: true },
+    moment: { before: 20, after: 40, endOnThought: true, hook: "bars" },
   },
   music: {
     categories: ["Music"],
@@ -153,6 +156,8 @@ export const DOMAIN_RUBRICS: Record<Domain, DomainRubric> = {
     ontology:
       "Entities: tickers, assets, amounts, rates, people's financial situations. Best clips: one clear question and answer, concrete advice, numbers stated by the speaker. Never invent figures.",
     mode: "topic",
+    partSeconds: 80,
+    hook: "light_leak",
   },
   tech: {
     categories: ["Science & Technology"],
@@ -176,6 +181,9 @@ export const DOMAIN_RUBRICS: Record<Domain, DomainRubric> = {
     weights: { speech: 30, boundary: 35, topic: 25, heat: 10 },
     ontology: "Entities: hosts, guests, stories, opinions. Best clips: a complete story or hot take with a clean ending.",
     mode: "topic",
+    // 1-2 minute parts (0.75-1.5 x 80s at thought ends), each opening with its strongest 6-15s.
+    partSeconds: 80,
+    hook: "light_leak",
   },
   education: {
     categories: ["Education", "Howto & Style"],
@@ -190,6 +198,8 @@ export const DOMAIN_RUBRICS: Record<Domain, DomainRubric> = {
     weights: { speech: 20, boundary: 20, topic: 20, heat: 40 },
     ontology: "Entities: people, bits, reactions. Best clips: punchlines, reactions, surprising moments.",
     mode: "topic",
+    partSeconds: 80,
+    hook: "light_leak",
   },
 };
 
@@ -501,6 +511,16 @@ export function buildPass1Analysis(input: Pass1Input): Pass1Result {
     })),
   }));
 
+  // Talk/entertainment: every part opens with its strongest few seconds (Gemini may replace it in Pass 2).
+  const hookTransition = DOMAIN_RUBRICS[taxonomy.domain].hook;
+  if (hookTransition && DOMAIN_RUBRICS[taxonomy.domain].mode === "topic") {
+    clips.forEach((clip, i) => {
+      const keywords = clip.chapterIndex ? chapterKeywords[clip.chapterIndex - 1] ?? videoKeywords : videoKeywords;
+      const hook = pickTalkHook(clip, sentences, keywords, context?.heatmap ?? []);
+      if (hook) clips[i] = { ...clip, ...hook, hookTransition };
+    });
+  }
+
   // Snap before picking so the overlap check sees the final ranges. Fitted parts already end on a thought.
   const recommendedClips = pickRecommended(
     fitted ? clips : clips.map((c) => snapToPauses(c, cues, parentBounds(c, input.duration))),
@@ -508,6 +528,53 @@ export function buildPass1Analysis(input: Pass1Input): Pass1Result {
   );
 
   return { taxonomy, videoSummary, chapterSummaries, clips, recommendedClips, videoKeywords, chapterKeywords };
+}
+
+/** A talk hook is at least this long, and never starts in the clip's first seconds (that would just repeat the opening). */
+export const MIN_TALK_HOOK_SECONDS = 6;
+const HOOK_SKIP_OPENING_SECONDS = 5;
+
+/**
+ * The strongest 6-15s inside a clip, replayed as its hook: whole sentences (ending with the 0.3-1s tail),
+ * scored by topic keywords said, a question or exclamation (+2), and Most Replayed heat (x3). Without a
+ * transcript: the hottest heatmap point inside the clip, +-5s. Null when neither exists.
+ */
+export function pickTalkHook(
+  clip: ClipCandidate,
+  sentences: Sentence[],
+  keywords: string[],
+  heatmap: HeatmapSegment[]
+): { hookStart: number; hookEnd: number } | null {
+  const heatAt = (a: number, b: number) =>
+    Math.max(0, ...heatmap.filter((h) => h.end_time > a && h.start_time < b).map((h) => h.value));
+  const inside = sentences.filter((s) => s.start >= clip.clipStart + HOOK_SKIP_OPENING_SECONDS && s.end <= clip.clipEnd);
+  const topic = new Set(keywords.map((k) => k.toLowerCase()));
+  let best: { start: number; end: number; score: number } | undefined;
+  inside.forEach((first, i) => {
+    let j = i;
+    while (j + 1 < inside.length && inside[j].end - first.start < MIN_TALK_HOOK_SECONDS) j++;
+    const end = inside[j].end;
+    if (end - first.start < MIN_TALK_HOOK_SECONDS || end - first.start > MAX_HOOK_SECONDS - 2) return; // room for whole-second rounding + tail
+    const window = inside.slice(i, j + 1);
+    const text = window.map((s) => s.text).join(" ");
+    const score =
+      tokenize(text).filter((t) => topic.has(t)).length +
+      (window.some((s) => /[?!]["')\]]?$/.test(s.text)) ? 2 : 0) +
+      heatAt(first.start, end) * 3;
+    if (!best || score > best.score) best = { start: first.start, end, score };
+  });
+  if (best) {
+    const next = sentences.find((s) => s.start >= best!.end)?.start;
+    return { hookStart: Math.floor(best.start), hookEnd: cutAfter(best.end, next, clip.clipEnd) };
+  }
+  const hot = heatmap
+    .filter((h) => h.start_time >= clip.clipStart + HOOK_SKIP_OPENING_SECONDS && h.end_time <= clip.clipEnd)
+    .sort((a, b) => b.value - a.value)[0];
+  if (!hot) return null;
+  const mid = Math.round((hot.start_time + hot.end_time) / 2);
+  const hookStart = Math.max(clip.clipStart, mid - 5);
+  const hookEnd = Math.min(clip.clipEnd, mid + 5);
+  return hookEnd - hookStart >= MIN_TALK_HOOK_SECONDS ? { hookStart, hookEnd } : null;
 }
 
 /**

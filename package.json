@@ -1,6 +1,6 @@
 {
   "name": "youtube-clipper",
-  "version": "1.0.0",
+  "version": "3.0.0",
   "private": true,
   "description": "Local-first YouTube clipper: Express backend (NestJS-style modules) + Vite frontend",
   "license": "ISC",

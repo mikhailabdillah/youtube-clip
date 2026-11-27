@@ -59,7 +59,7 @@ export interface GeminiRefinement {
   subTopic?: string;
   videoSummary?: string;
   chapterSummaries?: Array<{ chapterIndex: number; summary: string }>;
-  clips?: Array<{ id: number; clipScore: number; clipStart: number; clipEnd: number; reason: string; caption?: string }>;
+  clips?: Array<{ id: number; clipScore: number; clipStart: number; clipEnd: number; reason: string; caption?: string; hookStart?: number; hookEnd?: number }>;
 }
 
 /** Per-video facts that Gemini output is checked against (verifyGroundedClaims). */

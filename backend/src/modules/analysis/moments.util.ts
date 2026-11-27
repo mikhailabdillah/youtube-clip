@@ -1,6 +1,6 @@
 import { formatSeconds } from "../../common/utils/time.util.js";
 import { MIN_PART_DURATION_SECONDS } from "../detection/clip-builder.util.js";
-import type { ClipCandidate } from "../detection/detection.types.js";
+import type { ClipCandidate, HookTransition } from "../detection/detection.types.js";
 import { cleanText, parseTimestamp } from "./ai-chapters.util.js";
 import { cleanPostCaption } from "./post-caption.util.js";
 import { cutAfterSentence, findThoughtEnd, sentenceStartAt, type Sentence } from "./conversation.util.js";
@@ -14,13 +14,13 @@ export interface MomentWindow {
   before: number;
   after: number;
   endOnThought?: boolean;
-  hook?: boolean;
+  hook?: HookTransition; // Mark a hook and cut to the clip with this transition
 }
 
 /** Default hook around a peak when Gemini gave none: the peak itself plus a beat of reaction. */
 export const DEFAULT_HOOK = { before: 3, after: 5 };
-const MIN_HOOK_SECONDS = 2;
-const MAX_HOOK_SECONDS = 15;
+export const MIN_HOOK_SECONDS = 2;
+export const MAX_HOOK_SECONDS = 15;
 
 /** Two moments closer than this are the same event (a goal and its replay start); the stronger one stays. */
 export const MIN_MOMENT_GAP_SECONDS = 20;
@@ -142,12 +142,12 @@ export function fitMoment(clip: ClipCandidate, sentences: Sentence[], window: Mo
     const end = findThoughtEnd(sentences, peak, window.after, videoEnd);
     if (end !== undefined) clipEnd = cutAfterSentence(sentences, end, videoEnd);
   }
-  const { hookStart: _hs, hookEnd: _he, ...rest } = clip;
+  const { hookStart: _hs, hookEnd: _he, hookTransition: _ht, ...rest } = clip;
   const fitted: ClipCandidate = { ...rest, clipStart, clipEnd, duration: clipEnd - clipStart, formattedRange: `${formatSeconds(clipStart)} - ${formatSeconds(clipEnd)}` };
   if (!window.hook) return fitted;
   const hookStart = Math.max(clipStart, clip.hookStart ?? peak - DEFAULT_HOOK.before);
   const hookEnd = Math.min(clipEnd, clip.hookEnd ?? peak + DEFAULT_HOOK.after);
-  return hookEnd - hookStart >= MIN_HOOK_SECONDS ? { ...fitted, hookStart, hookEnd } : fitted;
+  return hookEnd - hookStart >= MIN_HOOK_SECONDS ? { ...fitted, hookStart, hookEnd, hookTransition: window.hook } : fitted;
 }
 
 /** Hook from an untrusted render request: kept only inside the clip and 2-15s long. */

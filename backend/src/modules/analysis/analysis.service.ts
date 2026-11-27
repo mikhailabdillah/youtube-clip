@@ -44,7 +44,7 @@ export class AnalysisService {
     }
 
     // Heatmap/chat tiers: enough peaks to fill the recommended list, not just TOP_N_CLIPS.
-    const detection = await this.detection.detectHypeClips(targetUrl, { cutDuration, topNClips: MAX_RECOMMENDED_CLIPS });
+    const detection = await this.detection.detectHypeClips(targetUrl, { cutDuration: cutDuration ?? 40, topNClips: MAX_RECOMMENDED_CLIPS });
     const { context, ...base } = detection;
     const languages = context?.captionLanguages ?? [];
     const empty: AnalyzeResult = {
@@ -66,7 +66,7 @@ export class AnalysisService {
     for (const cache of [this.cache, this.aiChapterCache, this.aiDomainCache, this.aiMomentCache] as Map<string, { at: number }>[]) {
       for (const [k, entry] of cache) if (now - entry.at >= AnalysisService.CACHE_TTL_MS) cache.delete(k);
     }
-    const cacheKey = `${detection.videoId}|${cutDuration}|${domainOverride ?? ""}`;
+    const cacheKey = `${detection.videoId}|${cutDuration ?? "auto"}|${domainOverride ?? ""}`;
     const hit = this.cache.get(cacheKey);
     if (hit) return hit.result;
 
@@ -96,8 +96,16 @@ export class AnalysisService {
     }
     const rubric = DOMAIN_RUBRICS[taxonomy.domain];
 
+    // Part length: the request's, else the domain's (talk/entertainment run 1-2 minutes), else 40s.
+    const cut = cutDuration ?? rubric.partSeconds ?? 40;
     let chapters = detection.chapters;
     let clips = detection.clips;
+    if (rubric.mode === "topic" && cut !== (cutDuration ?? 40) && typeof cut === "number") {
+      clips =
+        detection.source === "chapters" && chapters
+          ? buildClipsFromChapters(chapters, detection.duration, cut)
+          : rewindowPeaks(clips, detection.duration, { before: Math.round(cut * 0.375), after: cut - Math.round(cut * 0.375) });
+    }
     let aiChapters: AiChapters | null = null;
     let aiMoments: { summary: string; moments: Moment[] } | null = null;
 
@@ -131,7 +139,7 @@ export class AnalysisService {
       }
       if (aiChapters) {
         chapters = aiChapters.chapters;
-        clips = buildClipsFromChapters(chapters, detection.duration, cutDuration);
+        clips = buildClipsFromChapters(chapters, detection.duration, cut);
         Object.assign(empty, { source: "chapters", chapters, clips, message: undefined, chaptersBy: "gemini" });
       }
     }
@@ -147,7 +155,7 @@ export class AnalysisService {
       cues,
       context,
       taxonomy,
-      cutDuration,
+      cutDuration: cut,
       topN,
     });
 

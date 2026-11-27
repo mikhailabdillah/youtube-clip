@@ -5,7 +5,7 @@ import {
   SUPPORTED_CAPTION_FONTS,
   type CaptionStyleOptions,
 } from "../../captions/captions.types.js";
-import type { ClipCandidate } from "../../detection/detection.types.js";
+import { HOOK_TRANSITIONS, type ClipCandidate } from "../../detection/detection.types.js";
 import { validHook } from "../../analysis/moments.util.js";
 import { cleanPostCaption } from "../../analysis/post-caption.util.js";
 import { isValidVideoId } from "../../youtube/youtube-url.util.js";
@@ -76,12 +76,15 @@ export function parseRenderDto(body: any): RenderDto {
           ? c.label.replace(/\s*\(Part \d+\/\d+\)$/, "")
           : undefined;
     // The hook reaches the ffmpeg filter graph: keep it only as whole seconds inside the clip.
-    const { hookStart: _hs, hookEnd: _he, postCaption: _pc, ...rest } = c ?? {};
+    const { hookStart: _hs, hookEnd: _he, hookTransition: _ht, postCaption: _pc, ...rest } = c ?? {};
     const postCaption = cleanPostCaption(c?.postCaption);
+    const hook = validHook({ clipStart, clipEnd, hookStart: c?.hookStart, hookEnd: c?.hookEnd });
     return {
       ...rest,
       ...(postCaption ? { postCaption } : {}),
-      ...(validHook({ clipStart, clipEnd, hookStart: c?.hookStart, hookEnd: c?.hookEnd }) ?? {}),
+      ...(hook ?? {}),
+      // Allowlisted: it picks a branch of the filter graph.
+      ...(hook && HOOK_TRANSITIONS.includes(c?.hookTransition) ? { hookTransition: c.hookTransition } : {}),
       chapterTitle,
       rank: Math.max(1, Math.floor(Number(c?.rank)) || 1),
       clipStart,

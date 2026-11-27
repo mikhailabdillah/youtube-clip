@@ -8,6 +8,7 @@ import {
   buildPass1Analysis,
   classifyDomain,
   DOMAIN_RUBRICS,
+  pickTalkHook,
   extractKeywords,
   MAX_RECOMMENDED_CLIPS,
   pickRecommended,
@@ -786,4 +787,69 @@ test("TC-29: every clip gets a ready-to-post caption (Gemini's when grounded, el
   });
   assert.strictEqual(dto.clips[0].postCaption, "Line one line two #shorts");
   assert.ok(!("postCaption" in dto.clips[1]));
+});
+
+test("TC-30: talk/entertainment parts run 1-2 minutes and open with their strongest seconds (light leak)", async () => {
+  // No cutDurationSeconds in the request -> the domain's default part length.
+  assert.strictEqual(parseAnalyzeDto({ url: "x" }).cutDuration, undefined);
+
+  // Hook: whole sentences, 6-13s, not the clip's first 5s; a question with topic words beats filler.
+  const talkCues = [
+    { start: 100, end: 104, text: "Halo semua, selamat datang." }, // inside the first 5s: never the hook
+    { start: 106, end: 110, text: "Jadi kemarin gue ke pasar." },
+    { start: 110, end: 114, text: "Terus ya biasa aja sih." },
+    { start: 120, end: 124, text: "Gaji 15 juta tapi makan pakai paylater?" },
+    { start: 124, end: 128, text: "Ternyata ini alasannya, cicilan paylater numpuk!" },
+    { start: 130, end: 134, text: "Oke lanjut." },
+  ];
+  const clip = { ...buildClipsFromChapters([{ start_time: 100, end_time: 190, title: "Paylater" }], 190, 90)[0] };
+  const hook = pickTalkHook(clip, buildSentences(talkCues), ["paylater", "gaji", "cicilan"], []);
+  assert.deepStrictEqual(hook, { hookStart: 120, hookEnd: 129 });
+  // No transcript: the hottest Most Replayed point inside the clip, +-5s.
+  assert.deepStrictEqual(
+    pickTalkHook(clip, [], [], [{ start_time: 150, end_time: 156, value: 0.9 }, { start_time: 100, end_time: 104, value: 1 }]),
+    { hookStart: 148, hookEnd: 158 }
+  );
+  assert.strictEqual(pickTalkHook(clip, [], [], []), null);
+
+  // Pass 1 in a hook domain marks every part with a hook and the light-leak transition.
+  const pass1 = buildPass1Analysis({
+    title: "Ngobrol paylater",
+    duration: 190,
+    chapters: [{ start_time: 100, end_time: 190, title: "Paylater" }],
+    clips: [clip],
+    cues: talkCues,
+    taxonomy: { domain: "podcast_talk", subTopic: "", overridden: false },
+    cutDuration: 80,
+    topN: 1,
+  });
+  assert.ok(pass1.clips.every((c) => c.hookTransition === "light_leak" && c.hookStart !== undefined));
+  // Finance, podcast/talk and entertainment get these; news, education, tech keep 40s parts without hooks.
+  assert.deepStrictEqual(
+    Object.entries(DOMAIN_RUBRICS).filter(([, r]) => r.hook === "light_leak").map(([d, r]) => [d, r.partSeconds]),
+    [["finance", 80], ["podcast_talk", 80], ["entertainment", 80]]
+  );
+
+  // Service: a podcast heatmap peak (300s) becomes an 80s window (30s before, 50s after), not 40s.
+  const { service } = fakeAnalysis(null, { domain: "podcast_talk" });
+  const result = await service.analyze({ url: "https://www.youtube.com/watch?v=abcdefghijk", domainOverride: null });
+  assert.strictEqual(result.taxonomy?.domain, "podcast_talk");
+  assert.deepStrictEqual(result.clips.map((c) => [c.clipStart, c.clipEnd]), [[270, 350]]);
+
+  // Render: light leak = hook tail fades into a warm flash, the clip fades out of it, no extra segment.
+  const args = buildVideoFilterArgs("blur_bg", undefined, { start: 20, end: 29, input: "raw.mp4", frame: { width: 1920, height: 1080 }, transition: "light_leak" });
+  const graph = args[7];
+  assert.ok(graph.includes("color=c=0xffd2a0:s=1080x1920:r=30:d=9,format=rgba,fade=t=in:st=8.7:d=0.3:alpha=1[lk1]"));
+  assert.ok(graph.includes("[hv0][lk1]overlay=shortest=1[hv]") && graph.includes("[vm0][lk2]overlay=eof_action=pass[vm]"));
+  assert.ok(graph.endsWith("[hv][ha][vm][am]concat=n=2:v=1:a=1[vo][ao]") && !graph.includes("smptehdbars"));
+  // The transition is allowlisted at the render boundary (it picks a filter-graph branch).
+  const dto = parseRenderDto({
+    videoId: "abcdefghijk",
+    clips: [
+      { rank: 1, clipStart: 100, clipEnd: 190, hookStart: 120, hookEnd: 129, hookTransition: "light_leak" },
+      { rank: 2, clipStart: 100, clipEnd: 190, hookStart: 120, hookEnd: 129, hookTransition: "x;rm" },
+      { rank: 3, clipStart: 100, clipEnd: 190, hookTransition: "light_leak" },
+    ],
+  });
+  assert.deepStrictEqual(dto.clips.map((c) => c.hookTransition), ["light_leak", undefined, undefined]);
 });

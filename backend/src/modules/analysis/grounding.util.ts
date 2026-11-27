@@ -3,6 +3,7 @@ import { MIN_PART_DURATION_SECONDS } from "../detection/clip-builder.util.js";
 import type { ChapterSegment, ClipCandidate } from "../detection/detection.types.js";
 import type { ChapterSummary, GeminiRefinement, KnowledgeGraph, Taxonomy } from "./analysis.types.js";
 import { cleanPostCaption } from "./post-caption.util.js";
+import { validHook } from "./moments.util.js";
 import { cueText, extractKeywords, parentBounds, pickRecommended, tokenize, withRange } from "./analysis.util.js";
 
 /** Gemini may move a clip edge at most this far from its Pass 1 position. */
@@ -103,10 +104,21 @@ export function applyRefinement(
     const hi = Math.min(chEnd, base.clipEnd + MAX_EDGE_SHIFT_SECONDS);
     const start = Number.isFinite(r.clipStart) ? Math.min(hi, Math.max(lo, Math.floor(r.clipStart))) : base.clipStart;
     const end = Number.isFinite(r.clipEnd) ? Math.min(hi, Math.max(lo, Math.ceil(r.clipEnd))) : base.clipEnd;
-    const ranged = end - start >= MIN_PART_DURATION_SECONDS ? withRange(base, start, end) : base;
+    const { hookStart: _hs, hookEnd: _he, ...ranged } = end - start >= MIN_PART_DURATION_SECONDS ? withRange(base, start, end) : base;
     const score = Math.round(Number(r.clipScore));
+    // Gemini's hook if it lies inside the final range, else Pass 1's (clamped to the moved edges).
+    const geminiHook =
+      base.hookTransition && Number(r.hookStart) >= ranged.clipStart && Number(r.hookEnd) <= ranged.clipEnd + 1
+        ? validHook({ clipStart: ranged.clipStart, clipEnd: ranged.clipEnd, hookStart: r.hookStart, hookEnd: r.hookEnd })
+        : null;
+    const hook =
+      geminiHook ??
+      (base.hookStart !== undefined
+        ? validHook({ clipStart: ranged.clipStart, clipEnd: ranged.clipEnd, hookStart: base.hookStart, hookEnd: base.hookEnd })
+        : null);
     refinedClips.push({
       ...ranged,
+      ...(hook ?? {}),
       clipScore: Number.isFinite(score) ? Math.min(100, Math.max(0, score)) : base.clipScore,
       reason: grounded(r.reason) ? r.reason.trim() : base.reason,
       // Numbers/tickers in the caption must be in the source too; else keep the Pass 1 caption.
