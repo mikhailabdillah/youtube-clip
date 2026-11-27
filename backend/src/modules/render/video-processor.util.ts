@@ -56,6 +56,7 @@ export function buildVideoFilterArgs(
     frame: { width: number; height: number };
     transition?: HookTransition;
     titleAss?: string; // Headline .ass (relative, like assFileName), burned into the hook only
+    captionsAss?: string; // The hook's own captions file (placed above the headline); default assFileName
   }
 ): string[] {
   const captions = assFileName ? `,ass=${assFileName}` : "";
@@ -71,14 +72,12 @@ export function buildVideoFilterArgs(
   const audioFormat = "aformat=sample_rates=48000:channel_layouts=stereo";
   // Input 1 starts at `hook.start`: shift it back so the clip-relative captions line up, then reset to 0.
   const title = hook.titleAss ? `,ass=${hook.titleAss}` : "";
-  // With a headline, the hook's video keeps HOOK_VIDEO_SHARE of the 9:16 frame, moved to the bottom; the black
-  // band above holds the text. A follow-only layout is cut 60% above / 40% below: its band (y 285–1635) stays
-  // whole and only ~55px of its blurred fill is left on top, under the gradient. Others (stacks start with the
-  // speaker at y 0) are cut 1/4 above.
+  const hookCaptions = hook.captionsAss ? `,ass=${hook.captionsAss}` : captions;
+  // With a headline, the hook's video keeps the top HOOK_VIDEO_SHARE of the 9:16 frame (cut 1/4 above, 3/4
+  // below, so the follow band stays whole) and the rest is black for the text, like the reference.
   const videoH = even(1920 * HOOK_VIDEO_SHARE);
-  const followOnly = typeof cropMode === "object" && cropMode.segments.every((s) => s.kind === "follow");
-  const reframe = hook.titleAss && cropMode !== "original" ? `,crop=1080:${videoH}:0:${even((1920 - videoH) * (followOnly ? 0.6 : 0.25))},pad=1080:1920:0:${1920 - videoH}:black` : "";
-  const hookTail = `,setpts=PTS+${hook.start}/TB${reframe}${captions},setpts=PTS-STARTPTS,setsar=1${title}`;
+  const reframe = hook.titleAss && cropMode !== "original" ? `,crop=1080:${videoH}:0:${even((1920 - videoH) / 4)},pad=1080:1920:0:0:black` : "";
+  const hookTail = `,setpts=PTS+${hook.start}/TB${reframe}${hookCaptions},setpts=PTS-STARTPTS,setsar=1${title}`;
   const clipTail = `${captions},setpts=PTS-STARTPTS,setsar=1`;
   const len = hook.end - hook.start;
   const graph = (

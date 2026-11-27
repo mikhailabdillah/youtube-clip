@@ -115,7 +115,8 @@ function escapeAssText(text: string): string {
 export function buildClipAssFile(
   cues: CaptionCue[],
   style: CaptionStyleOptions,
-  playRes: { width: number; height: number } = { width: 1080, height: 1920 }
+  playRes: { width: number; height: number } = { width: 1080, height: 1920 },
+  alignment: 2 | 8 = 2 // 2 = bottom-center (MarginV from the bottom), 8 = top-center (MarginV from the top)
 ): string {
   const primaryAss = hexToAssColor(style.primaryColorHex, "&H00FFFFFF");
   const outlineAss = hexToAssColor(style.outlineColorHex, "&H00000000");
@@ -129,7 +130,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,${style.fontFamily},${style.fontSize},${primaryAss},&H000000FF,${outlineAss},&H80000000,-1,0,0,0,100,100,0,0,1,${style.outlineWidth},2,2,80,80,${style.marginBottom},1
+Style: Default,${style.fontFamily},${style.fontSize},${primaryAss},&H000000FF,${outlineAss},&H80000000,-1,0,0,0,100,100,0,0,1,${style.outlineWidth},2,${alignment},80,80,${style.marginBottom},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -166,16 +167,16 @@ export function wrapWords(text: string, maxChars: number): string[] {
   return lines;
 }
 
-/** Share of the frame height the hook's video keeps at the bottom; the top rest is the dark headline band. */
+/** Share of the frame height the hook's video keeps on top; the rest is the dark headline area (reference: ~80/20). */
 export const HOOK_VIDEO_SHARE = 0.8;
-const HOOK_GLOW = "&H003A4D&"; // dark gold #4D3A00 (ASS BGR), the warm tint behind the headline
+const HOOK_GLOW = "&H003A4D&"; // dark gold #4D3A00 (ASS BGR), the warm tint at the bottom of the reference
 
 /**
- * `.ass` for the hook preview: the headline sits in a dark band on top and the video fills the bottom
- * HOOK_VIDEO_SHARE (the render crops it and pads black above). A gradient fades the video's top edge into
- * the band, with a warm glow at the very top. The headline (bold, uppercase, white with an outline) ends
- * just over the video's faded edge; the second-to-last line (the last when there are two) is yellow.
- * Shown from the first frame (no fade-in: players and platforms use frame 1 as the cover).
+ * `.ass` for the hook preview, laid out like the reference: the video fills the top HOOK_VIDEO_SHARE (the
+ * render crops it there and pads black below), a gradient fades the video's bottom edge into the dark text
+ * area with a warm glow at the very bottom, and the headline (bold, uppercase, white with an outline) starts
+ * just over the video's faded edge. The second-to-last line (the last when there are two) is yellow. Shown
+ * from the first frame (no fade-in: players and platforms use frame 1 as the cover).
  */
 export function buildHookTitleAss(
   text: string,
@@ -193,12 +194,13 @@ export function buildHookTitleAss(
   const yellow = lines.length >= 3 ? lines.length - 2 : lines.length === 2 ? 1 : -1;
   const body = lines.map((l, i) => (i === yellow ? `{\\c${HOOK_TITLE_YELLOW}}${escapeAssText(l)}{\\c&HFFFFFF&}` : escapeAssText(l))).join("\\N");
   const end = formatAssTime(durationSeconds);
-  const videoTop = Math.round(h * (1 - HOOK_VIDEO_SHARE));
+  const videoBottom = Math.round(h * HOOK_VIDEO_SHARE);
   const lineH = Math.round(size * 1.18);
-  const bottom = Math.max(videoTop + lineH, Math.round(h * 0.05) + lines.length * lineH);
-  // Rectangles from above the frame down to y (300px past every other edge); \blur softens the bottom edge into a gradient.
+  const top = Math.min(videoBottom - Math.round(lineH * 0.3), Math.round(h * 0.96) - lines.length * lineH);
+  // Rectangles from y to below the frame, 300px past both sides (so the blur never lightens the corners);
+  // \blur softens their top edge into a gradient.
   const rect = (y: number, color: string, alpha: string, blur: number) =>
-    `{\\an7\\pos(-300,-300)\\p1\\bord0\\shad0\\c${color}\\alpha${alpha}\\blur${blur}}m 0 0 l ${w + 600} 0 l ${w + 600} ${y + 300} l 0 ${y + 300}{\\p0}`;
+    `{\\an7\\pos(-300,${y})\\p1\\bord0\\shad0\\c${color}\\alpha${alpha}\\blur${blur}}m 0 0 l ${w + 600} 0 l ${w + 600} ${h - y + 300} l 0 ${h - y + 300}{\\p0}`;
   const dialogue = (layer: number, text: string) => `Dialogue: ${layer},0:00:00.00,${end},Hook,,0,0,0,,${text}`;
   return `[Script Info]
 ScriptType: v4.00+
@@ -209,14 +211,14 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Hook,${HOOK_TITLE_FONT},${size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,3,2,40,40,0,1
+Style: Hook,${HOOK_TITLE_FONT},${size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,3,8,40,40,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-${dialogue(0, rect(Math.round(videoTop + h * 0.12), "&H000000&", "&H90&", 120))}
-${dialogue(0, rect(videoTop + 110, "&H000000&", "&H00&", 90))}
-${dialogue(0, rect(Math.round(h * 0.12), HOOK_GLOW, "&H30&", 120))}
-${dialogue(1, `{\\an2\\pos(${Math.round(w / 2)},${bottom})}${body}`)}
+${dialogue(0, rect(Math.round(videoBottom - h * 0.1), "&H000000&", "&H80&", 80))}
+${dialogue(0, rect(videoBottom - 90, "&H000000&", "&H00&", 40))}
+${dialogue(0, rect(Math.round(h * 0.88), HOOK_GLOW, "&H30&", 120))}
+${dialogue(1, `{\\an8\\pos(${Math.round(w / 2)},${top})}${body}`)}
 `;
 }
 

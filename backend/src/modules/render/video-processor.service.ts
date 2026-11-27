@@ -20,6 +20,8 @@ export interface ClipCaptions {
 }
 
 /** Slice download (yt-dlp) + encode (ffmpeg). One instance per process so the render cap is global. */
+/** Hook captions sit at the top of the hook video, this far from the top (of 1920): below the Shorts/TikTok top bar. */
+const HOOK_CAPTION_TOP = 170;
 
 export class VideoProcessorService {
   // Global cap on concurrent download+encode jobs across all web/poller callers (AC-5.4).
@@ -105,6 +107,7 @@ export class VideoProcessorService {
     const rawPath = join(videoOutDir, finalFilename.replace(/\.mp4$/, "_raw.mp4"));
     const assPath = join(videoOutDir, finalFilename.replace(/\.mp4$/, ".ass"));
     const hookAssPath = join(videoOutDir, finalFilename.replace(/\.mp4$/, "_hook.ass"));
+    const hookCapPath = join(videoOutDir, finalFilename.replace(/\.mp4$/, "_hookcap.ass"));
     const audioPath = join(videoOutDir, finalFilename.replace(/\.mp4$/, "_audio.aac"));
 
     try {
@@ -169,11 +172,17 @@ export class VideoProcessorService {
       const hasHook = clip.hookStart !== undefined && clip.hookEnd !== undefined && (await this.hasAudio(rawPath));
       // Headline over the hook: the post caption without hashtags (needs libass, like captions).
       let titleAss: string | undefined;
+      let hookCaptionsAss: string | undefined;
       const title = clip.postCaption ? hookTitleText(clip.postCaption) : "";
       if (hasHook && title && (await this.hasLibass())) {
         const playRes = layout === "original" ? { width: Math.round((1920 * frame.width) / frame.height), height: 1920 } : undefined;
         await writeFile(hookAssPath, buildHookTitleAss(title, clip.hookEnd! - clip.hookStart!, playRes), "utf-8");
         titleAss = basename(hookAssPath);
+        // The speech captions move to the top of the hook video, away from the headline below it.
+        if (captions && assFileName) {
+          await writeFile(hookCapPath, buildClipAssFile(clipCues, { ...captions.style, marginBottom: HOOK_CAPTION_TOP }, playRes, 8), "utf-8");
+          hookCaptionsAss = basename(hookCapPath);
+        }
       }
       const hook = hasHook
         ? {
@@ -183,6 +192,7 @@ export class VideoProcessorService {
             frame,
             transition: clip.hookTransition,
             titleAss,
+            captionsAss: hookCaptionsAss,
           }
         : undefined;
       const ffmpegArgs = ["-y", "-hide_banner", "-loglevel", "error", "-i", rawPath, ...buildVideoFilterArgs(layout, assFileName, hook)];
@@ -214,6 +224,7 @@ export class VideoProcessorService {
       await unlink(`${rawPath}.part`).catch(() => {}); // yt-dlp's partial file when the download was aborted
       await unlink(assPath).catch(() => {});
       await unlink(hookAssPath).catch(() => {});
+      await unlink(hookCapPath).catch(() => {});
       await unlink(audioPath).catch(() => {});
     }
   }
