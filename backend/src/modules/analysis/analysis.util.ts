@@ -10,6 +10,7 @@ import type {
 } from "../detection/detection.types.js";
 import type { ChapterSummary, Domain, RecommendMode, ScoreWeights, Taxonomy } from "./analysis.types.js";
 import { fitMoment, type MomentWindow } from "./moments.util.js";
+import { buildPostCaption } from "./post-caption.util.js";
 import { DOMAINS } from "./analysis.types.js";
 import {
   buildSentences,
@@ -482,6 +483,14 @@ export function buildPass1Analysis(input: Pass1Input): Pass1Result {
   const weights = DOMAIN_RUBRICS[taxonomy.domain].weights;
   const clips = candidates.map((clip) => ({
     ...clip,
+    postCaption:
+      clip.postCaption ??
+      buildPostCaption({
+        label: clip.label,
+        videoTitle: input.title,
+        domain: taxonomy.domain,
+        keywords: clip.chapterIndex ? chapterKeywords[clip.chapterIndex - 1] ?? videoKeywords : videoKeywords,
+      }),
     // Gemini watched the video to find (and score) these moments; the transcript signals can't judge a goal.
     ...(clip.source === "moments" ? { clipScore: clip.clipScore, reason: clip.reason } : scoreCandidate(clip, {
       cues,

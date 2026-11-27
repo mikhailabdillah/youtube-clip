@@ -2,6 +2,7 @@ import { formatSeconds } from "../../common/utils/time.util.js";
 import { MIN_PART_DURATION_SECONDS } from "../detection/clip-builder.util.js";
 import type { ClipCandidate } from "../detection/detection.types.js";
 import { cleanText, parseTimestamp } from "./ai-chapters.util.js";
+import { cleanPostCaption } from "./post-caption.util.js";
 import { cutAfterSentence, findThoughtEnd, sentenceStartAt, type Sentence } from "./conversation.util.js";
 
 /**
@@ -33,6 +34,7 @@ export interface GeminiMoment {
   score: unknown;
   hookStart?: unknown; // The funniest/most exciting 3-10s, replayed as a preview
   hookEnd?: unknown;
+  caption?: unknown; // Ready-to-post caption + hashtags
 }
 
 export interface Moment {
@@ -42,6 +44,7 @@ export interface Moment {
   score: number; // 0-100
   hookStart?: number;
   hookEnd?: number;
+  caption?: string;
 }
 
 /**
@@ -66,6 +69,7 @@ export function sanitizeAiMoments(raw: unknown, durationSeconds: number): Moment
         description: cleanText(m?.description, 200),
         score: Number.isFinite(score) ? Math.min(100, Math.max(0, score)) : 50,
         ...(hookOk ? { hookStart: Math.floor(hookStart), hookEnd: Math.ceil(hookEnd) } : {}),
+        ...(cleanPostCaption(m?.caption) ? { caption: cleanPostCaption(m?.caption) } : {}),
       };
     })
     .filter((m): m is Moment => m.time !== null && m.time < durationSeconds && m.label !== "")
@@ -109,6 +113,7 @@ export function buildMomentClips(moments: Moment[], duration: number, window: Mo
         clipScore: m.score,
         reason: m.description || undefined,
         ...(m.hookStart !== undefined ? { hookStart: m.hookStart, hookEnd: m.hookEnd } : {}),
+        ...(m.caption ? { postCaption: m.caption } : {}),
       };
     })
     .filter((c) => c.duration >= MIN_PART_DURATION_SECONDS);

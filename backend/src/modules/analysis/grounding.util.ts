@@ -2,6 +2,7 @@ import type { CaptionCue } from "../captions/captions.types.js";
 import { MIN_PART_DURATION_SECONDS } from "../detection/clip-builder.util.js";
 import type { ChapterSegment, ClipCandidate } from "../detection/detection.types.js";
 import type { ChapterSummary, GeminiRefinement, KnowledgeGraph, Taxonomy } from "./analysis.types.js";
+import { cleanPostCaption } from "./post-caption.util.js";
 import { cueText, extractKeywords, parentBounds, pickRecommended, tokenize, withRange } from "./analysis.util.js";
 
 /** Gemini may move a clip edge at most this far from its Pass 1 position. */
@@ -62,6 +63,11 @@ export interface RefinedAnalysis {
   rejected: string[]; // Ungrounded claims that were dropped (logged)
 }
 
+/** "#a #b #shorts" from a caption, in order, without duplicates. */
+function hashtagsOf(caption?: string): string {
+  return [...new Set(caption?.match(/#[\p{L}\p{N}_]+/gu) ?? [])].join(" ");
+}
+
 /**
  * Merges Gemini's Pass 2 output into Pass 1. Anything ungrounded falls back to Pass 1; clip edges are
  * clamped inside the parent chapter (and within MAX_EDGE_SHIFT_SECONDS of Pass 1); scores to 0..100.
@@ -103,12 +109,25 @@ export function applyRefinement(
       ...ranged,
       clipScore: Number.isFinite(score) ? Math.min(100, Math.max(0, score)) : base.clipScore,
       reason: grounded(r.reason) ? r.reason.trim() : base.reason,
+      // Numbers/tickers in the caption must be in the source too; else keep the Pass 1 caption.
+      postCaption: (grounded(r.caption) && cleanPostCaption(r.caption)) || base.postCaption,
     });
   }
 
   // Gemini returns a subset: the other parts of a picked chapter come from Pass 1.
   const refinedKeys = new Set(refinedClips.map((c) => `${c.chapterIndex}:${c.partNumber}`));
   const pool = [...refinedClips, ...pass1.clips.filter((c) => !refinedKeys.has(`${c.chapterIndex}:${c.partNumber}`))];
-  const recommendedClips = refinedClips.length ? pickRecommended(refinedClips, opts.topN, { pool }) : pass1.recommendedClips;
+  const picked = refinedClips.length ? pickRecommended(refinedClips, opts.topN, { pool }) : pass1.recommendedClips;
+  // Parts Gemini did not caption borrow the hashtags Gemini wrote for another part of their chapter.
+  const chapterTags = new Map<number, string>();
+  for (const c of refinedClips) {
+    const tags = c.postCaption !== pass1.clips.find((p) => p.chapterIndex === c.chapterIndex && p.partNumber === c.partNumber)?.postCaption
+      ? hashtagsOf(c.postCaption) : "";
+    if (c.chapterIndex !== undefined && tags && !chapterTags.has(c.chapterIndex)) chapterTags.set(c.chapterIndex, tags);
+  }
+  const recommendedClips = picked.map((c) => {
+    const tags = c.chapterIndex !== undefined && !refinedKeys.has(`${c.chapterIndex}:${c.partNumber}`) ? chapterTags.get(c.chapterIndex) : undefined;
+    return tags ? { ...c, postCaption: cleanPostCaption(`${c.label ?? c.chapterTitle ?? ""} ${tags}`) ?? c.postCaption } : c;
+  });
   return { subTopic, videoSummary, chapterSummaries, recommendedClips, rejected };
 }

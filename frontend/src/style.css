@@ -720,6 +720,39 @@ body {
   color: var(--text-secondary);
 }
 
+.clip-caption {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.6rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--border-color);
+  font-size: 0.85rem;
+}
+
+.clip-caption-text {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.clip-copy-btn {
+  align-self: flex-start;
+  padding: 0.35rem 0.7rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-color);
+  background-color: var(--surface-hover);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.clip-copy-btn:hover {
+  background-color: var(--border-focus);
+  color: #000;
+}
+
 .clip-download-btn {
   margin-top: auto;
   display: inline-flex;

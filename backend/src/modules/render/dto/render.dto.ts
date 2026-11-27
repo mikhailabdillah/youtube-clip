@@ -7,6 +7,7 @@ import {
 } from "../../captions/captions.types.js";
 import type { ClipCandidate } from "../../detection/detection.types.js";
 import { validHook } from "../../analysis/moments.util.js";
+import { cleanPostCaption } from "../../analysis/post-caption.util.js";
 import { isValidVideoId } from "../../youtube/youtube-url.util.js";
 
 const CROP_MODES: CropMode[] = ["blur_bg", "pad_black", "original", "center"];
@@ -75,9 +76,11 @@ export function parseRenderDto(body: any): RenderDto {
           ? c.label.replace(/\s*\(Part \d+\/\d+\)$/, "")
           : undefined;
     // The hook reaches the ffmpeg filter graph: keep it only as whole seconds inside the clip.
-    const { hookStart: _hs, hookEnd: _he, ...rest } = c ?? {};
+    const { hookStart: _hs, hookEnd: _he, postCaption: _pc, ...rest } = c ?? {};
+    const postCaption = cleanPostCaption(c?.postCaption);
     return {
       ...rest,
+      ...(postCaption ? { postCaption } : {}),
       ...(validHook({ clipStart, clipEnd, hookStart: c?.hookStart, hookEnd: c?.hookEnd }) ?? {}),
       chapterTitle,
       rank: Math.max(1, Math.floor(Number(c?.rank)) || 1),

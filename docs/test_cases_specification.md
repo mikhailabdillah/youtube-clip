@@ -257,3 +257,8 @@ IDs in parentheses are the v2.2 brief's own TC numbers. v2.2 TC-01 = TC-01 here,
 ### TC-20a: Cut Tail
 * **Input:** `cutAfter(end, nextStart, hardEnd)`.
 * **Expected:** `(10.2, 12)` → 11; `(10.8, 12.5)` → 12; `(10.8, 11.4)` → 11; `(10.2, 10.2)` → 11 (back-to-back speech); `(59.9, –, 60)` → 60.
+
+### TC-29: Ready-to-Post Captions
+* **Input:** `buildPostCaption` with and without a label; captions with newlines, 500 chars, non-strings; a Gemini moment caption; Pass 1 on two chapters; a refinement with one grounded and one ungrounded (`9000%`) caption; a render request with a string and an object caption.
+* **Expected:** `"<label> #news #kampanye #publik #shorts"` / `"<video title> #gaming #shorts"`; newlines → spaces, 300-char cap, non-strings dropped; the moment clip carries Gemini's cleaned caption; every Pass 1 clip has one ending in `#shorts`; the grounded caption replaces Pass 1's, the ungrounded one does not (`9000` rejected); the uncaptioned part 2 of the refined chapter gets `"<label> #saham #shorts"`; the DTO keeps the cleaned string and drops the object.
+* **Live check (2026-11-27):** `0kP71mTQW2Y` (news) → Gemini captions such as "Kenapa UU Perampasan Aset yang baru disahkan dianggap percuma? Simak penjelasannya. #UUPerampasanAset #Hukum #shorts"; Part 2/3 and 3/3 → "<title> #Korupsi #Hukum #shorts". `9jFxIQ7AWcA` (games) → rendered "Random Ace" card shows "The most accidental ace you will ever see. #valorant #ace #luck #shorts", Copy → "Copied", caption saved in `meta.json`.
