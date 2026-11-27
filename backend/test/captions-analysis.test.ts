@@ -908,18 +908,28 @@ test("TC-33: hook headline = post caption without hashtags, over a dark gradient
   assert.deepStrictEqual(wrapWords("AB CD EF", 5), ["AB CD", "EF"]);
   const ass = buildHookTitleAss(text, 11);
   const dialogue = ass.split("\n").filter((l) => l.startsWith("Dialogue:"));
-  assert.strictEqual(dialogue.length, 3, "two gradient layers + the headline");
-  assert.ok(dialogue.every((l) => l.includes(",0:00:11.00,")), "shown for the whole hook");
-  const lines = dialogue[2].split(",,").pop()!.replace(/^\{[^}]*\}/, "").split("\\N");
-  assert.ok(lines.length >= 3 && lines.length <= 6);
+  assert.strictEqual(dialogue.length, 4, "gradient over the video's bottom edge, dark text area, gold glow, headline");
+  assert.ok(dialogue.every((l) => l.includes(",0:00:00.00,0:00:11.00,")), "shown from the first frame to the end of the hook");
+  assert.ok(!ass.includes("\\fad"), "no fade-in: frame 1 (the cover) shows the headline");
+  assert.ok(dialogue[2].includes("\\c&H003A4D&"), "warm gold glow at the bottom");
+  // Centered both ways in the band below the video (1536–1920).
+  assert.ok(dialogue[3].includes("{\\an5\\pos(540,1728)}"));
+  // A short shadow: the soft gradient starts 10% of the height above the video's bottom edge (was 22%).
+  assert.ok(dialogue[0].includes("\\pos(-300,1344)"));
+  const lines = dialogue[3].split(",,").pop()!.replace(/^\{[^}]*\}/, "").split("\\N");
+  assert.ok(lines.length >= 3 && lines.length <= 5);
   // The second-to-last line is yellow, like the reference ("HARUS PAKE PAYLATER!!" above "TERNYATA INI ALASANNYA..").
   assert.ok(lines[lines.length - 2].startsWith("{\\c&H00D4FF&}") && !lines[lines.length - 1].includes("D4FF"));
 
   // Only the hook chain gets the headline; the clip chain keeps just the captions.
   const graph = buildVideoFilterArgs("blur_bg", "c.ass", { start: 20, end: 31, input: "raw.mp4", frame: { width: 1920, height: 1080 }, transition: "blackout", titleAss: "c_hook.ass" })[7];
-  assert.ok(graph.includes(",ass=c.ass,setpts=PTS-STARTPTS,setsar=1,ass=c_hook.ass,fade=t=out"));
+  // The hook video keeps the top 80% (1536px, cut from y=96) and the rest is black for the headline.
+  assert.ok(graph.includes(",setpts=PTS+20/TB,crop=1080:1536:0:96,pad=1080:1920:0:0:black,ass=c.ass,setpts=PTS-STARTPTS,setsar=1,ass=c_hook.ass,fade=t=out"));
   assert.strictEqual(graph.split("c_hook.ass").length - 1, 1);
-  // With its own captions file (raised above the headline), the hook uses it and the clip keeps c.ass.
+  // The hook's own captions file is top-aligned (alignment 8, MarginV from the top), away from the headline below.
+  const top = buildClipAssFile([{ start: 0, end: 1, text: "hi" }], { ...DEFAULT_CAPTION_STYLE, marginBottom: 170 }, undefined, 8);
+  assert.ok(/^Style: Default,.*,2,8,80,80,170,1$/m.test(top));
+  // With its own captions file, the hook uses it and the clip keeps c.ass.
   const raised = buildVideoFilterArgs("center", "c.ass", { start: 20, end: 31, input: "raw.mp4", frame: { width: 1920, height: 1080 }, titleAss: "c_hook.ass", captionsAss: "c_hookcap.ass" })[7];
   assert.ok(raised.startsWith("[1:v]") && raised.includes(",ass=c_hookcap.ass,setpts=PTS-STARTPTS,setsar=1,ass=c_hook.ass[hv]"));
   assert.ok(raised.includes(",ass=c.ass,setpts=PTS-STARTPTS,setsar=1[vm]"));

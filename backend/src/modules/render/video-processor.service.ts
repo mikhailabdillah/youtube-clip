@@ -20,8 +20,8 @@ export interface ClipCaptions {
 }
 
 /** Slice download (yt-dlp) + encode (ffmpeg). One instance per process so the render cap is global. */
-/** Hook captions' bottom margin (of 1920): just above the hook headline, which is centered at 72%. */
-const HOOK_CAPTION_MARGIN = 900;
+/** Hook captions sit at the top of the hook video, this far from the top (of 1920): below the Shorts/TikTok top bar. */
+const HOOK_CAPTION_TOP = 170;
 
 export class VideoProcessorService {
   // Global cap on concurrent download+encode jobs across all web/poller callers (AC-5.4).
@@ -178,9 +178,9 @@ export class VideoProcessorService {
         const playRes = layout === "original" ? { width: Math.round((1920 * frame.width) / frame.height), height: 1920 } : undefined;
         await writeFile(hookAssPath, buildHookTitleAss(title, clip.hookEnd! - clip.hookStart!, playRes), "utf-8");
         titleAss = basename(hookAssPath);
-        // The speech captions sit above the headline during the hook (like the reference), not behind it.
+        // The speech captions move to the top of the hook video, away from the headline below it.
         if (captions && assFileName) {
-          await writeFile(hookCapPath, buildClipAssFile(clipCues, { ...captions.style, marginBottom: HOOK_CAPTION_MARGIN }, playRes), "utf-8");
+          await writeFile(hookCapPath, buildClipAssFile(clipCues, { ...captions.style, marginBottom: HOOK_CAPTION_TOP }, playRes, 8), "utf-8");
           hookCaptionsAss = basename(hookCapPath);
         }
       }
