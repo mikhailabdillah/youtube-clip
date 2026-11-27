@@ -1,5 +1,5 @@
 // Application State
-let selectedCropMode = "blur_bg";
+let selectedCropMode = "smart";
 let selectedDomainOverride = null; // null = auto-detected domain
 let currentInspectionData = null; // AnalyzeResult from /api/v1/videos/analyze
 let debounceTimer = null;
@@ -86,6 +86,25 @@ function formatSeconds(totalSec) {
   const mins = Math.floor((s % 3600) / 60);
   const secs = s % 60;
   return [hrs, mins, secs].map((v) => String(v).padStart(2, "0")).join(":");
+}
+
+// navigator.clipboard only exists on https/localhost; plain http (another machine on the LAN) needs execCommand.
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  }
 }
 
 // Hook: a few seconds of the clip replayed at its start as a preview (games).
@@ -675,6 +694,11 @@ function renderResults(videoResult) {
           <span>${clip.formattedRange}</span> • <span>${clip.duration}s</span>
           ${hookPill(clip)}
         </div>
+        ${clip.postCaption ? `
+        <div class="clip-caption">
+          <p class="clip-caption-text">${escapeHtml(clip.postCaption)}</p>
+          <button type="button" class="clip-copy-btn">Copy caption</button>
+        </div>` : ""}
         <a href="${escapeHtml(clip.url)}" download="${escapeHtml(clip.fileName)}" class="clip-download-btn">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/>
@@ -684,6 +708,11 @@ function renderResults(videoResult) {
       </div>
     `;
 
+    card.querySelector(".clip-copy-btn")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.textContent = (await copyText(clip.postCaption)) ? "Copied" : "Copy failed";
+      setTimeout(() => (btn.textContent = "Copy caption"), 1500);
+    });
     clipsGrid.appendChild(card);
   });
 }

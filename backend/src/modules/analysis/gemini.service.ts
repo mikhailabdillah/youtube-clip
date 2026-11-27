@@ -36,8 +36,9 @@ const RESPONSE_SCHEMA = {
           clipStart: { type: "number" },
           clipEnd: { type: "number" },
           reason: { type: "string" },
+          caption: { type: "string" },
         },
-        required: ["id", "clipScore", "clipStart", "clipEnd", "reason"],
+        required: ["id", "clipScore", "clipStart", "clipEnd", "reason", "caption"],
       },
     },
   },
@@ -80,6 +81,7 @@ const MOMENTS_SCHEMA = {
           score: { type: "integer", minimum: 0, maximum: 100 },
           hookStart: { type: "string" },
           hookEnd: { type: "string" },
+          caption: { type: "string" },
         },
         required: ["time", "label", "description", "score"],
       },
@@ -178,6 +180,7 @@ export class GeminiService {
       `You may move clipStart/clipEnd by up to ${MAX_EDGE_SHIFT_SECONDS} seconds so the clip ends where the speaker finishes the thought (never on an unanswered question or before a "but"/"tapi" that continues it), but both must stay within the candidate's chapterStart..chapterEnd.`,
       `Return your best ${Math.max(topN, MAX_RECOMMENDED_CLIPS)} candidates in "clips", referenced by id, each with your score.`,
       "Write subTopic (2-4 words), videoSummary, every chapter summary and each reason in English, one or two short sentences each.",
+      "caption: a ready-to-post caption for this short, in the language spoken in the video: one punchy line (max 120 characters) that makes people want to watch without giving the ending away, then 3-5 relevant hashtags ending with #shorts. Only facts from the video; no invented names, numbers or scores.",
     ].join("\n");
 
     try {
@@ -322,6 +325,7 @@ export class GeminiService {
       "label: 2-6 words naming the event in the language spoken in the video, e.g. \"Gol Marselino 23'\", \"Great save\", \"1v4 clutch\". description: one short English sentence.",
       "score 0-100: how strong it is as a standalone short (a goal or a clutch ace ~90, a near miss ~60, routine play ~20).",
       "hookStart/hookEnd (HH:MM:SS, 3-10 seconds, within 30 seconds of time): the funniest or most exciting bit of the moment on its own (the punchline, the kill, the scream). It is replayed at the very start of the short as a preview, so it must make sense without context.",
+      "caption: a ready-to-post caption for this short, in the language spoken in the video: one punchy line (max 120 characters) that makes people want to watch without giving the ending away, then 3-5 relevant hashtags ending with #shorts. Only facts from the video; no invented names, numbers or scores.",
       "summary: one or two short English sentences on what happens in the video.",
       "Use only what is shown or said in the video. Never invent names, scores, dates or statistics.",
     ].join("\n");

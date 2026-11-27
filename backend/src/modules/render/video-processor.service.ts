@@ -6,7 +6,8 @@ import { formatSeconds } from "../../common/utils/time.util.js";
 import { buildClipAssFile, sliceCuesForClip } from "../captions/caption-builder.util.js";
 import type { CaptionCue, CaptionStyleOptions } from "../captions/captions.types.js";
 import type { ClipCandidate } from "../detection/detection.types.js";
-import { buildOutputFilename, buildVideoFilterArgs, toFriendlyError, type RenderStage } from "./video-processor.util.js";
+import type { FaceDetectorService } from "./face-detector.service.js";
+import { buildOutputFilename, buildVideoFilterArgs, toFriendlyError, type Layout, type RenderStage } from "./video-processor.util.js";
 
 /**
  * Captions to burn into a clip: the video's full cue list (sliced per clip here) and the style.
@@ -24,6 +25,8 @@ export class VideoProcessorService {
   private static readonly MAX_CONCURRENT_RENDERS = 2;
   private activeRenders = 0;
   private readonly renderWaiters: Array<() => void> = [];
+
+  constructor(private readonly faceDetector: FaceDetectorService) {}
 
   private async withRenderSlot<T>(fn: () => Promise<T>): Promise<T> {
     while (this.activeRenders >= VideoProcessorService.MAX_CONCURRENT_RENDERS) {
@@ -154,12 +157,18 @@ export class VideoProcessorService {
 
       // 3. Render MP4 via ffmpeg
       onStage?.("encoding");
+      let layout: Layout = cropMode === "smart" ? "blur_bg" : cropMode;
+      if (cropMode === "smart") {
+        const smart = await this.faceDetector.smartLayout(rawPath, frame);
+        console.info(`[smart-crop] ${finalFilename}: ${smart?.reason ?? "no stable face, blur_bg"}`);
+        if (smart) layout = smart;
+      }
       // Hook preview (games): replayed before the clip, then a color-bars transition. Needs audio to concat; a silent slice skips it.
       const hook =
         clip.hookStart !== undefined && clip.hookEnd !== undefined && (await this.hasAudio(rawPath))
           ? { start: clip.hookStart - clip.clipStart, end: clip.hookEnd - clip.clipStart, input: rawPath, frame }
           : undefined;
-      const ffmpegArgs = ["-y", "-hide_banner", "-loglevel", "error", "-i", rawPath, ...buildVideoFilterArgs(cropMode, assFileName, hook)];
+      const ffmpegArgs = ["-y", "-hide_banner", "-loglevel", "error", "-i", rawPath, ...buildVideoFilterArgs(layout, assFileName, hook)];
       if (!hook) ffmpegArgs.push("-map", "0:a:0?");
 
       ffmpegArgs.push(

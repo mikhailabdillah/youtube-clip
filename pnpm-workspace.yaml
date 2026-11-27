@@ -5,3 +5,4 @@ packages:
 allowBuilds:
   esbuild: true
   protobufjs: false
+  onnxruntime-node: false # prebuilt CPU binaries ship in the package; the script only fetches CUDA ones

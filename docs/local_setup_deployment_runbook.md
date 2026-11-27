@@ -70,7 +70,7 @@ youtube-clipper/
    MIN_GAP_SECONDS=60
    PAD_BEFORE_SECONDS=15
    PAD_AFTER_SECONDS=25
-   CROP_MODE=blur_bg   # blur_bg | pad_black | center | original (daemon default)
+   CROP_MODE=smart     # smart | blur_bg | pad_black | center | original (daemon default)
 
    # Optional Gemini: refines summaries/scores (Pass 2), writes chapters for videos without any,
    # and transcribes clips for captions when a video has no subtitles. Empty = deterministic Pass 1 only.

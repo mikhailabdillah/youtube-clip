@@ -143,6 +143,7 @@ export class RenderService {
         formattedRange: clip.formattedRange,
         source: clip.source,
         ...(clip.hookStart !== undefined ? { hookStart: clip.hookStart, hookEnd: clip.hookEnd } : {}),
+        ...(clip.postCaption ? { postCaption: clip.postCaption } : {}),
         fileName,
         url: `/clips/${videoId}/${fileName}`,
       });

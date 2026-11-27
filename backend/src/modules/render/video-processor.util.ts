@@ -1,5 +1,6 @@
 import type { CropMode } from "../../common/config/config.js";
 import type { ClipCandidate } from "../detection/detection.types.js";
+import type { SmartLayout } from "./smart-crop.util.js";
 
 export function sanitizeChapterTitle(title?: string): string {
   if (!title) return "";
@@ -27,6 +28,9 @@ export function buildOutputFilename(clip: ClipCandidate, now = new Date()): stri
 
 export type RenderStage = "queued" | "downloading" | "transcribing" | "encoding";
 
+/** What gets rendered: a fixed crop mode, or the layout `smart` picked for this clip (it falls back to blur_bg). */
+export type Layout = Exclude<CropMode, "smart"> | SmartLayout;
+
 /**
  * ffmpeg args after `-i <raw>` for a layout. `assFileName` (relative: ffmpeg runs with cwd = clip folder,
  * which avoids escaping drive colons/backslashes inside the filter string) burns captions on top of
@@ -40,13 +44,13 @@ export type RenderStage = "queued" | "downloading" | "transcribing" | "encoding"
  * (the bars must match the output size). The caller maps the audio itself only when there is no hook.
  */
 export function buildVideoFilterArgs(
-  cropMode: CropMode,
+  cropMode: Layout,
   assFileName?: string,
   hook?: { start: number; end: number; input: string; frame: { width: number; height: number } }
 ): string[] {
   const captions = assFileName ? `,ass=${assFileName}` : "";
   if (!hook) {
-    return cropMode === "blur_bg"
+    return isGraph(cropMode)
       ? ["-filter_complex", layoutGraph(cropMode, 0, captions, "v"), "-map", "[v]"]
       : ["-vf", layoutFilter(cropMode) + captions, "-map", "0:v:0"];
   }
@@ -57,7 +61,7 @@ export function buildVideoFilterArgs(
   const audioFormat = "aformat=sample_rates=48000:channel_layouts=stereo";
   // Input 1 starts at `hook.start`: shift it back so the clip-relative captions line up, then reset to 0.
   const graph = [
-    layoutGraph(cropMode, 1, `,setpts=PTS+${hook.start}/TB${captions},setpts=PTS-STARTPTS,setsar=1`, "hv"),
+    layoutGraph(cropMode, 1, `,setpts=PTS+${hook.start}/TB${captions},setpts=PTS-STARTPTS,setsar=1`, "hv", hook.start),
     `smptehdbars=size=${size}:rate=30:duration=${d},setsar=1[bars]`,
     layoutGraph(cropMode, 0, `${captions},setpts=PTS-STARTPTS,setsar=1`, "vm"),
     `[1:a:0]asetpts=PTS-STARTPTS,${audioFormat}[ha]`,
@@ -78,8 +82,10 @@ export function buildVideoFilterArgs(
 /** Color-bars card between the hook and the clip, like a TV channel switch. */
 export const HOOK_TRANSITION_SECONDS = 0.5;
 
-/** Single-chain layouts (everything but blur_bg). */
-function layoutFilter(cropMode: CropMode): string {
+const isGraph = (layout: Layout) => layout === "blur_bg" || typeof layout === "object";
+
+/** Single-chain layouts (pad_black, center, original). */
+function layoutFilter(cropMode: Exclude<CropMode, "smart" | "blur_bg">): string {
   return cropMode === "pad_black"
     ? // 9:16 mobile canvas: full uncropped video centered with black bars
       "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black"
@@ -90,10 +96,14 @@ function layoutFilter(cropMode: CropMode): string {
         "scale=trunc(iw/2)*2:trunc(ih/2)*2";
 }
 
-/** Layout graph from input `i`'s video to `[out]`, with `tail` (captions, timestamps) appended. */
-function layoutGraph(cropMode: CropMode, i: number, tail: string, out: string): string {
-  if (cropMode !== "blur_bg") return `[${i}:v]${layoutFilter(cropMode)}${tail}[${out}]`;
+/**
+ * Layout graph from input `i`'s video to `[out]`, with `tail` (captions, timestamps) appended.
+ * `t0`: clip time of the input's first frame (the hook input starts at the hook), for smart timelines.
+ */
+function layoutGraph(cropMode: Layout, i: number, tail: string, out: string, t0 = 0): string {
+  if (!isGraph(cropMode)) return `[${i}:v]${layoutFilter(cropMode as Exclude<CropMode, "smart" | "blur_bg">)}${tail}[${out}]`;
   const n = i === 0 ? "" : i; // the no-hook graph keeps its original [bg]/[fg] labels
+  if (typeof cropMode === "object") return smartGraph(cropMode, `[${i}:v]`, n, tail, `[${out}]`, t0);
   // 9:16 mobile canvas: full uncropped video centered with blurred background.
   // Blur at quarter size then upscale: looks the same, ~4x faster than blurring 1080x1920.
   return (
@@ -102,6 +112,45 @@ function layoutGraph(cropMode: CropMode, i: number, tail: string, out: string): 
     `[bg${n}][fg${n}]overlay=(W-w)/2:(H-h)/2${tail}[${out}]`
   );
 }
+
+/**
+ * Smart 9:16 timeline: `follow` = 9:16 crop whose x jumps per segment (crop's x is evaluated per frame),
+ * `stack` = top/bottom 9:8 crops in a vstack. With both, the stack is overlaid only during its segments.
+ * Expression commas are escaped (`\,`) so the filtergraph parser does not split filters there.
+ */
+function smartGraph(layout: SmartLayout, input: string, n: string | number, tail: string, out: string, t0: number): string {
+  const t = (start: number) => +(start - t0).toFixed(2);
+  const segs = layout.segments;
+  const follows = segs.filter((s) => s.kind === "follow");
+  const stackGraph = (from: string, to: string) =>
+    `${from}split=2[st${n}][sb${n}];` +
+    `[st${n}]${cropTo(layout.stack!.top)},scale=1080:960:flags=lanczos,setsar=1[top${n}];` +
+    `[sb${n}]${cropTo(layout.stack!.bottom)},scale=1080:960:flags=lanczos,setsar=1[bot${n}];` +
+    `[top${n}][bot${n}]vstack${to}`;
+  if (follows.length === 0) return stackGraph(input, `${tail}${out}`);
+
+  // x per segment (a stack segment keeps the previous follow x), as nested if(lt(t,start),prev,...).
+  let x = follows[0].x;
+  const xs = segs.map((s) => ({ start: t(s.start), x: (x = s.kind === "follow" ? s.x : x) }));
+  let xExpr = String(xs[xs.length - 1].x);
+  for (let k = xs.length - 1; k > 0; k--) {
+    if (xs[k].x !== xs[k - 1].x) xExpr = `if(lt(t\\,${xs[k].start})\\,${xs[k - 1].x}\\,${xExpr})`;
+  }
+  const follow = `crop=${layout.cropW}:${layout.height}:${xExpr}:0,scale=1080:1920:flags=lanczos,setsar=1`;
+  if (follows.length === segs.length) return `${input}${follow}${tail}${out}`;
+
+  const enable = segs
+    .map((s, k) => (s.kind !== "stack" ? "" : k + 1 < segs.length ? `between(t\\,${t(s.start)}\\,${t(segs[k + 1].start)})` : `gte(t\\,${t(s.start)})`))
+    .filter(Boolean)
+    .join("+");
+  return (
+    `${input}split=2[sf${n}][ss${n}];[sf${n}]${follow}[fo${n}];` +
+    stackGraph(`[ss${n}]`, `[so${n}]`) +
+    `;[fo${n}][so${n}]overlay=0:0:enable=${enable}${tail}${out}`
+  );
+}
+
+const cropTo = (r: { x: number; y: number; w: number; h: number }) => `crop=${r.w}:${r.h}:${r.x}:${r.y}`;
 
 /**
  * Turns a raw execFile failure (whose message embeds the full command line and stderr dump)

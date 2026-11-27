@@ -112,7 +112,7 @@ backend/    Express 5 API, NestJS-style modules wired by hand (no decorators / r
 | `jobs` | In-memory jobs, SSE fan-out (`/api/jobs`) | none |
 | `captions` | `.vtt` download (`CaptionsService`, 15m cache), VTT clean-up, `.ass` builder, hex → ASS colors | none |
 | `analysis` | `/api/v1/videos/analyze`: summaries, taxonomy, 0–100 scoring (`analysis.util.ts`), Knowledge Graph + grounding (`grounding.util.ts`), optional `GeminiService` | detection, youtube, captions |
-| `render` | `VideoProcessorService` (download + caption + encode, limiter), batch render, `/api/v1/clips/render`, `/api/process` | library, detection, youtube, jobs, captions |
+| `render` | `VideoProcessorService` (download + caption + encode, limiter), `FaceDetectorService` (Smart 9:16 face detection), batch render, `/api/v1/clips/render`, `/api/process` | library, detection, youtube, jobs, captions |
 | `poller` | Channel polling daemon + JSON state repository | youtube, detection, render |
 
 ## 2. Core Data Structures (`TypeScript`)
@@ -122,7 +122,7 @@ backend/    Express 5 API, NestJS-style modules wired by hand (no decorators / r
 export type DetectionSource = "chapters" | "heatmap" | "live_chat" | "moments"; // moments: Gemini events (analysis only)
 export type CutDurationSetting = number | "full";        // "full" = Full Chapter mode
 // backend/src/common/config/config.ts
-export type CropMode = "blur_bg" | "pad_black" | "original" | "center";
+export type CropMode = "smart" | "blur_bg" | "pad_black" | "original" | "center"; // smart: default
 
 export interface ChapterSegment {
   start_time: number;
@@ -154,6 +154,9 @@ export interface ClipCandidate {
   hypeScore: number;       // 1.0 for chapters; 0.0-1.0 for peaks
   clipScore?: number;      // 0-100 integer (analysis module)
   reason?: string;         // e.g. "Topic: saham, gaji • Clean sentence finish"
+  postCaption?: string;    // Ready-to-post caption + hashtags (≤ 300 chars, single line)
+  hookStart?: number;      // Games: preview range, played first (see §3.4)
+  hookEnd?: number;
 }
 
 export interface VideoContext {   // extra yt-dlp metadata for analysis
@@ -270,7 +273,12 @@ Implemented in `backend/src/modules/render/video-processor.util.ts` as `formatNu
   The background is blurred at quarter size and then upscaled, which looks the same and is ~4x faster than blurring at 1080x1920.
 * **On failure:** both `*_raw.mp4` and any half-written final MP4 are deleted. `toFriendlyError()` turns the raw execFile error (full command line plus stderr) into one short line, e.g. `Download failed: This video is unavailable`, and logs the full error to the server console.
 * **Progress:** `downloadAndCropClip(..., onStage)` reports `queued` → `downloading` → `encoding`. Each clip owns an equal slice of 10–95%, and a clip only counts as done once its MP4 exists.
-* **`blur_bg` (default):**
+* **`smart` (default):** `FaceDetectorService.smartLayout(raw, frame)` runs before the encode. ffmpeg streams 2 frames/s of the slice, scaled to fit 640x640 and padded right/bottom, as raw BGR (`streamRecords`, so a long clip never sits in memory) into OpenCV Zoo's YuNet face detector (`backend/models/face_detection_yunet_2023mar.onnx`, Apache-2.0, ~230 KB) on `onnxruntime-node` (CPU, ~10 ms/frame). `smart-crop.util.ts` (pure, unit-tested) then:
+  * `decodeYunet`: score `sqrt(cls*obj)` ≥ 0.8 (real faces, even a 50px facecam, scored ≥ 0.84 on test footage; textured backgrounds ~0.75), NMS at IoU 0.3.
+  * `classifyFrame`: faces under 3% of the frame height are ignored. Two faces of similar size (second ≥ 40% of the first's area): `follow` their midpoint if they fit in 80% of a 9:16 crop, else `duo`. One small face (< 14% of the height) in the outer 30% of the width: `cam` (facecam). Otherwise `follow` the biggest face.
+  * `chooseSmartLayout`: frames without a face keep the previous layout. A change starts a new segment only if it holds for 2 samples (a single odd frame is noise), at the midpoint between the samples. `follow` segments within 10% of the width are one shot. The clip gets one stack (the more common of `cam`/`duo`; the other kind follows its biggest face): `cam` = 9:8 crop around the facecam (3x the face height, ≥ 20% of the frame) over a full-height 9:8 crop of the frame center; `duo` = left speaker over right speaker (≥ 40% of the frame each). No face in any sample, or a source already ≤ 9:16 → null → `blur_bg`. Detection errors are logged and also fall back; they never fail the render.
+  * Filter (`smartGraph`): `follow` only → `crop=<ih*9/16>:<ih>:<x expr>:0,scale=1080:1920` where `x` is a per-frame expression `if(lt(t\,4.25)\,594\,126)` (commas escaped for the filtergraph parser). `stack` only → `split`, two crops scaled to 1080x960, `vstack`. Both → the follow chain and the stack chain from a `split`, `overlay=0:0:enable=between(t\,a\,b)+...` during the stack segments (both chains run every frame, so such clips encode ~2x slower than `blur_bg`). The hook input starts at the hook, so its times are shifted by `-hookStart`. Captions (`ass=`) go after the final `vstack`/`overlay`. The server log prints the choice per clip, e.g. `[smart-crop] clip_7_….mp4: facecam over gameplay (9 shots)`.
+* **`blur_bg`:**
   ```text
   -filter_complex "[0:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,scale=1080:1920[bg];[0:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[v]" -map "[v]"
   ```
@@ -317,7 +325,8 @@ Style: Default,<font>,<size>,<primary>,&H000000FF,<outline>,&H80000000,-1,0,0,0,
 * **Recommended:** topics (a chapter, or one heatmap/chat peak) picked by their best candidate's score, skipping overlaps (parts sharing one boundary second are not an overlap): always `TOP_N_CLIPS` (default 3) topics, then every other topic scoring `≥ 70` while the clip total stays within 10 (`MAX_RECOMMENDED_CLIPS`). A picked chapter brings **all** its parts, low-scoring ones included, so a `Part 1/2` never comes without `Part 2/2`; a neighbour part is trimmed to the winner's edge if snapping/refinement moved the winner into it. After Gemini refinement the parts Gemini did not return come from Pass 1. The result is sorted by `clipStart` and re-ranked `1..N` in video order. The analysis asks heatmap/chat detection for up to 10 peaks so those tiers can fill the list too.
 
 ### 3.9 Gemini Refinement & Grounding (`gemini.service.ts`, `grounding.util.ts`)
-* Runs only when `GEMINI_API_KEY` is set (`GEMINI_MODEL`, default `gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.5-flash`; the old `gemini-flash-latest` alias returns 404 since 2026-11-26). **Model fallback (all Gemini calls):** `GEMINI_MODEL` and `GEMINI_TRANSCRIBE_MODEL` are comma-separated lists, primary first. Each model gets one SDK retry; on 404, 429, 500, 502, 503 or 504 the next model is tried (`withModelFallback`). Other errors (400, timeout, bad JSON) and the last model's failure end the call with the usual fallback to the non-Gemini path. Input: Knowledge Graph (video, chapters with keywords, entities, numbers), Pass 1 summaries, the top 40 candidates with chapter bounds and a 400-char excerpt. Output: JSON (`responseJsonSchema`) with `subTopic`, `videoSummary`, `chapterSummaries[]`, `clips[{id, clipScore, clipStart, clipEnd, reason}]`. 60s timeout.
+* Runs only when `GEMINI_API_KEY` is set (`GEMINI_MODEL`, default `gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.5-flash`; the old `gemini-flash-latest` alias returns 404 since 2026-11-26). **Model fallback (all Gemini calls):** `GEMINI_MODEL` and `GEMINI_TRANSCRIBE_MODEL` are comma-separated lists, primary first. Each model gets one SDK retry; on 404, 429, 500, 502, 503 or 504 the next model is tried (`withModelFallback`). Other errors (400, timeout, bad JSON) and the last model's failure end the call with the usual fallback to the non-Gemini path. Input: Knowledge Graph (video, chapters with keywords, entities, numbers), Pass 1 summaries, the top 40 candidates with chapter bounds and a 400-char excerpt. Output: JSON (`responseJsonSchema`) with `subTopic`, `videoSummary`, `chapterSummaries[]`, `clips[{id, clipScore, clipStart, clipEnd, reason, caption}]`. 60s timeout.
+* **Post captions (`post-caption.util.ts`):** every candidate gets `postCaption`. Gemini writes it in the calls it already makes (`refine` for topic domains, `findMoments` for moment domains; no extra request): one line in the video's language (≤ 120 chars, no spoilers, no invented facts) + 3–5 hashtags ending in `#shorts`. All Gemini/client captions go through `cleanPostCaption` (single line, control characters removed, ≤ 300 chars). Refined captions must also pass `verifyGroundedClaims` (numbers/tickers in the source). Fallback (`buildPostCaption`): clip label (or video title) + domain hashtag (`#sports`, `#gaming`, `#music`, `#finance`, `#tech`, `#news`, `#podcast`, `#education`, `#entertainment`) + up to 2 topic keywords + `#shorts`. Parts Gemini did not caption keep their own title but take the hashtags Gemini wrote for another part of the same chapter. The render DTO re-cleans `postCaption`; it is saved in `meta.json` and shown on the clip card with a Copy button (`navigator.clipboard`, `execCommand("copy")` fallback on plain-http origins).
 * **Knowledge Graph:** chapters (index, title, bounds, keywords), top entities, every number in title/description/chapters/transcript (normalized to digits), and the full source vocabulary (used only for checking).
 * **`verifyGroundedClaims(text, kg)`:** every number and every ticker-like ALL-CAPS token (`$TSLA`, `BBCA`) in generated text must appear in the source. Ungrounded summaries/reasons fall back to Pass 1; the dropped claims are logged.
 * **Clamping:** clip edges are clamped to `[max(chapterStart, pass1Start - 15), min(chapterEnd, pass1End + 15)]`; scores are rounded and clamped to `0..100`; unknown ids are ignored. If nothing valid comes back, or the call fails, Pass 1 stands (`scoredBy: "manual"`).

@@ -12,6 +12,7 @@ export interface VideoClipMeta {
   source: DetectionSource;
   hookStart?: number; // Played first as a preview; the file is (hookEnd - hookStart) longer than `duration`
   hookEnd?: number;
+  postCaption?: string; // Ready-to-post caption + hashtags
   fileName: string;
   url: string;
 }

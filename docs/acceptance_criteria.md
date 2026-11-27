@@ -32,9 +32,10 @@ This document defines the formal release and verification criteria for **Project
 ## AC-4: Partial Download, 9:16 Video Rendering & File Naming
 * **AC-4.1 (Byte-Range Slicing):** `yt-dlp` uses `--download-sections *start-end` (stream copy, no re-encode) so network transfer is proportional to the clip duration rather than the full source video length. The final encode is frame-accurate: the cut lines up within one frame of a `--force-keyframes-at-cuts` reference (PSNR > 40 dB).
 * **AC-4.1a (Render Time):** Download time is roughly the clip length (YouTube caps single-stream speed near real time). Encoding a 40s `blur_bg` clip takes ≤ 15s in the Docker image on a 4-vCPU host.
-* **AC-4.2 (Output Specification):** Every rendered output file is a valid MP4 (`H.264` High profile, `yuv420p` video + `AAC` audio, `+faststart` moov atom) that plays in Chrome and Safari. `blur_bg`, `pad_black` and `center` outputs are exactly **`1080x1920`**; `original` keeps the source aspect ratio.
+* **AC-4.2 (Output Specification):** Every rendered output file is a valid MP4 (`H.264` High profile, `yuv420p` video + `AAC` audio, `+faststart` moov atom) that plays in Chrome and Safari. `smart`, `blur_bg`, `pad_black` and `center` outputs are exactly **`1080x1920`**; `original` keeps the source aspect ratio.
 * **AC-4.3 (Crop Modes):**
-  * `blur_bg` (default) overlays the full `16:9` frame centered over a blurred `1080x1920` background layer without distortion.
+  * `smart` (default) keeps the people in frame: a corner facecam renders as facecam (top 1080x960) over gameplay (bottom 1080x960); a single speaker gets a 9:16 crop centered on their face that moves with camera cuts; a slice with no detectable face renders exactly like `blur_bg`. A face-detection failure never fails the render.
+  * `blur_bg` overlays the full `16:9` frame centered over a blurred `1080x1920` background layer without distortion.
   * `pad_black` centers the full frame on a black `1080x1920` canvas.
   * `center` mode crops the horizontal center (`ih*(9/16):ih`) and scales cleanly to `1080x1920`.
   * `original` keeps the source dimensions (rounded to even numbers).
@@ -66,6 +67,7 @@ This document defines the formal release and verification criteria for **Project
 * **AC-7.5 (Gemini chapters):** With `GEMINI_API_KEY`, analyzing a video that has no creator chapters returns `source: "chapters"`, `chaptersBy: "gemini"`, chapters that start at 0, are ≥ 30s apart and end at the video duration, and a summary per chapter. Changing the cut duration reuses the same chapters (no second Gemini call). If Gemini fails, the response is the heatmap/chat/empty result it would have been without Gemini. *(TC-22)*
 * **AC-7.6 (Moments):** A sports, games or music video is never cut into chapter parts: every recommended clip is one event, `before + after` seconds around it (sports 35s), with Gemini's label as its title when Gemini runs, otherwise a heatmap/chat peak. A football highlights video with Gemini lists its goals and big saves by name.
 * **AC-7.8 (Game clips):** A games recommendation is ~50–80s long, ends on a finished sentence when there is a transcript, and its rendered MP4 starts with its 2–15s hook, then 0.5s of color bars with a 1 kHz beep, then the full clip (file length = hook + 0.5s + clip).
+* **AC-7.10 (Post captions):** Every rendered clip card shows a single-line caption ending in `#shorts` with a working Copy button; a Gemini caption that cites a number not in the source is replaced by the fallback.
 * **AC-7.9 (Cut tail):** No speech-based cut ends before the last word: the end is at least 0.3s after it, unless the next sentence starts sooner.
 * **AC-7.7 (Auto domain):** A Sports/Gaming/Music category video stays in that domain even when its transcript mentions money; a podcast that talks about salaries is `podcast_talk`, not `finance`.
 * **AC-7.4 (Filename):** Covered by AC-4.4. *(v2.2 AC-2.4)*

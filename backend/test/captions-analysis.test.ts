@@ -15,6 +15,7 @@ import {
 } from "../src/modules/analysis/analysis.util.js";
 import { buildMomentClips, fitMoment, sanitizeAiMoments, validHook } from "../src/modules/analysis/moments.util.js";
 import { parseRenderDto } from "../src/modules/render/dto/render.dto.js";
+import { buildPostCaption, cleanPostCaption } from "../src/modules/analysis/post-caption.util.js";
 import { buildSentences, cutAfter, splitAtThoughts } from "../src/modules/analysis/conversation.util.js";
 import { applyRefinement, buildKnowledgeGraph, verifyGroundedClaims } from "../src/modules/analysis/grounding.util.js";
 import {
@@ -714,4 +715,75 @@ test("TC-28: the hook is validated at the render boundary and played before the 
   assert.deepStrictEqual(args.slice(8), ["-map", "[vo]", "-map", "[ao]"]);
   const original = buildVideoFilterArgs("original", undefined, { start: 1, end: 4, input: "raw.mp4", frame })[7];
   assert.ok(original.startsWith("[1:v]scale=trunc(iw/2)*2") && original.includes("smptehdbars=size=1280x720"));
+});
+
+test("TC-29: every clip gets a ready-to-post caption (Gemini's when grounded, else a fallback)", () => {
+  // Fallback: clip title, domain hashtag, two topic keywords, #shorts.
+  assert.strictEqual(
+    buildPostCaption({ label: "Langkah 2: kampanye publik (Part 1/2)", videoTitle: "UU Polri", domain: "news", keywords: ["kampanye", "uu", "pub-lik", "dpr"] }),
+    "Langkah 2: kampanye publik (Part 1/2) #news #kampanye #publik #shorts"
+  );
+  assert.strictEqual(buildPostCaption({ videoTitle: "Valorant funny moments", domain: "games", keywords: [] }), "Valorant funny moments #gaming #shorts");
+  assert.strictEqual(cleanPostCaption("Gila!\nclutch 1v4 #shorts"), "Gila! clutch 1v4 #shorts");
+  assert.strictEqual(cleanPostCaption(42), undefined);
+  assert.strictEqual(cleanPostCaption("   "), undefined);
+  assert.strictEqual(cleanPostCaption("x".repeat(500))!.length, 300);
+
+  // Gemini moment captions are cleaned and land on the clip.
+  const [moment] = buildMomentClips(
+    sanitizeAiMoments([{ time: "00:01:00", label: "Ace", description: "", score: 90, caption: "Satu lawan lima?!\n#valorant #shorts" }], 600)!,
+    600,
+    DOMAIN_RUBRICS.games.moment!
+  );
+  assert.strictEqual(moment.postCaption, "Satu lawan lima?! #valorant #shorts");
+
+  // Pass 1 gives every candidate a caption.
+  const result = buildPass1Analysis({
+    title: "Investing 101",
+    duration: 160,
+    chapters,
+    clips: buildClipsFromChapters(chapters, 160, 40),
+    cues,
+    topN: 1,
+  });
+  assert.ok(result.clips.every((c) => c.postCaption?.endsWith("#shorts")));
+
+  // Refinement: a grounded caption replaces Pass 1's; one citing a number not in the source does not.
+  const kg = buildKnowledgeGraph({
+    title: "Investing 101",
+    description: "",
+    taxonomy: { domain: "finance", subTopic: "", overridden: false },
+    chapters,
+    chapterKeywords: [[], []],
+    cues,
+  });
+  const refined = applyRefinement(
+    { subTopic: "", videoSummary: "", chapterSummaries: [], clips: result.clips, recommendedClips: [] },
+    {
+      clips: [
+        { id: 0, clipScore: 90, clipStart: 0, clipEnd: 40, reason: "Clear", caption: "Dividen itu apa sih? #saham #shorts" },
+        { id: 2, clipScore: 85, clipStart: 80, clipEnd: 120, reason: "Fun", caption: "Untung 9000% dalam sehari #shorts" },
+      ],
+    },
+    kg,
+    { topN: 2, videoDuration: 160 }
+  );
+  const byStart = new Map(refined.recommendedClips.map((c) => [c.clipStart, c.postCaption]));
+  assert.strictEqual(byStart.get(0), "Dividen itu apa sih? #saham #shorts");
+  assert.strictEqual(byStart.get(80), result.clips[2].postCaption);
+  // Part 2 of chapter 1 (not returned by Gemini) keeps its title but borrows the chapter's Gemini hashtags.
+  const part2 = refined.recommendedClips.find((c) => c.chapterIndex === 1 && c.partNumber === 2);
+  assert.strictEqual(part2?.postCaption, `${part2?.label} #saham #shorts`);
+  assert.ok(refined.rejected.includes("9000"));
+
+  // Render boundary: cleaned, non-strings dropped.
+  const dto = parseRenderDto({
+    videoId: "abcdefghijk",
+    clips: [
+      { rank: 1, clipStart: 0, clipEnd: 40, postCaption: "Line one\nline two #shorts" },
+      { rank: 2, clipStart: 40, clipEnd: 80, postCaption: { evil: true } },
+    ],
+  });
+  assert.strictEqual(dto.clips[0].postCaption, "Line one line two #shorts");
+  assert.ok(!("postCaption" in dto.clips[1]));
 });
