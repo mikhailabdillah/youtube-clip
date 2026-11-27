@@ -912,9 +912,8 @@ test("TC-33: hook headline = post caption without hashtags, over a dark gradient
   assert.ok(dialogue.every((l) => l.includes(",0:00:00.00,0:00:11.00,")), "shown from the first frame to the end of the hook");
   assert.ok(!ass.includes("\\fad"), "no fade-in: frame 1 (the cover) shows the headline");
   assert.ok(dialogue[2].includes("\\c&H003A4D&"), "warm gold glow at the bottom");
-  // The headline starts just over the bottom edge of the hook video (80% of the height) and fits in the frame.
-  const pos = /\\an8\\pos\(540,(\d+)\)/.exec(dialogue[3]);
-  assert.ok(pos && Number(pos[1]) > 1920 * 0.75 && Number(pos[1]) < 1920 * 0.8);
+  // Centered both ways in the band below the video (1536–1920).
+  assert.ok(dialogue[3].includes("{\\an5\\pos(540,1728)}"));
   // A short shadow: the soft gradient starts 10% of the height above the video's bottom edge (was 22%).
   assert.ok(dialogue[0].includes("\\pos(-300,1344)"));
   const lines = dialogue[3].split(",,").pop()!.replace(/^\{[^}]*\}/, "").split("\\N");

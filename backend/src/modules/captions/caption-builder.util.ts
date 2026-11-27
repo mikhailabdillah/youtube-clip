@@ -174,8 +174,8 @@ const HOOK_GLOW = "&H003A4D&"; // dark gold #4D3A00 (ASS BGR), the warm tint at 
 /**
  * `.ass` for the hook preview, laid out like the reference: the video fills the top HOOK_VIDEO_SHARE (the
  * render crops it there and pads black below), a gradient fades the video's bottom edge into the dark text
- * area with a warm glow at the very bottom, and the headline (bold, uppercase, white with an outline) starts
- * just over the video's faded edge. The second-to-last line (the last when there are two) is yellow. Shown
+ * area with a warm glow at the very bottom, and the headline (bold, uppercase, white with an outline) is
+ * centered both ways in that area. The second-to-last line (the last when there are two) is yellow. Shown
  * from the first frame (no fade-in: players and platforms use frame 1 as the cover).
  */
 export function buildHookTitleAss(
@@ -195,8 +195,8 @@ export function buildHookTitleAss(
   const body = lines.map((l, i) => (i === yellow ? `{\\c${HOOK_TITLE_YELLOW}}${escapeAssText(l)}{\\c&HFFFFFF&}` : escapeAssText(l))).join("\\N");
   const end = formatAssTime(durationSeconds);
   const videoBottom = Math.round(h * HOOK_VIDEO_SHARE);
-  const lineH = Math.round(size * 1.18);
-  const top = Math.min(videoBottom - Math.round(lineH * 0.3), Math.round(h * 0.96) - lines.length * lineH);
+  // The headline is centered both ways in the band below the video (5 lines at 5.6% fit its 20% height).
+  const bandCenter = Math.round((videoBottom + h) / 2);
   // Rectangles from y to below the frame, 300px past both sides (so the blur never lightens the corners);
   // \blur softens their top edge into a gradient.
   const rect = (y: number, color: string, alpha: string, blur: number) =>
@@ -218,7 +218,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 ${dialogue(0, rect(Math.round(videoBottom - h * 0.1), "&H000000&", "&H80&", 80))}
 ${dialogue(0, rect(videoBottom - 90, "&H000000&", "&H00&", 40))}
 ${dialogue(0, rect(Math.round(h * 0.88), HOOK_GLOW, "&H30&", 120))}
-${dialogue(1, `{\\an8\\pos(${Math.round(w / 2)},${top})}${body}`)}
+${dialogue(1, `{\\an5\\pos(${Math.round(w / 2)},${bandCenter})}${body}`)}
 `;
 }
 
