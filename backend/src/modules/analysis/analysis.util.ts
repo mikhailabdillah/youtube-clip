@@ -157,7 +157,7 @@ export const DOMAIN_RUBRICS: Record<Domain, DomainRubric> = {
       "Entities: tickers, assets, amounts, rates, people's financial situations. Best clips: one clear question and answer, concrete advice, numbers stated by the speaker. Never invent figures.",
     mode: "topic",
     partSeconds: 80,
-    hook: "light_leak",
+    hook: "blackout",
   },
   tech: {
     categories: ["Science & Technology"],
@@ -183,7 +183,7 @@ export const DOMAIN_RUBRICS: Record<Domain, DomainRubric> = {
     mode: "topic",
     // 1-2 minute parts (0.75-1.5 x 80s at thought ends), each opening with its strongest 6-15s.
     partSeconds: 80,
-    hook: "light_leak",
+    hook: "blackout",
   },
   education: {
     categories: ["Education", "Howto & Style"],
@@ -199,7 +199,7 @@ export const DOMAIN_RUBRICS: Record<Domain, DomainRubric> = {
     ontology: "Entities: people, bits, reactions. Best clips: punchlines, reactions, surprising moments.",
     mode: "topic",
     partSeconds: 80,
-    hook: "light_leak",
+    hook: "blackout",
   },
 };
 

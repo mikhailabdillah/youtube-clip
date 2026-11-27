@@ -29,7 +29,7 @@ pnpm daemon       # channel poller (needs build, YOUTUBE_API_KEY, TARGET_CHANNEL
 ```
 If Docker already holds :3000: `PORT=3001 BACKEND_URL=http://localhost:3001 pnpm dev`.
 Add dependencies with `pnpm --filter backend add <pkg>@latest` (or `--filter frontend`); keep them on the latest version.
-System deps: `yt-dlp` (keep updated), `deno` (yt-dlp JS challenge solver), `ffmpeg` and `ffprobe`. Captions need `ffmpeg` with libass (Homebrew's lacks it and renders skip captions; the Docker image has it).
+System deps: `yt-dlp` (keep updated), `deno` (yt-dlp JS challenge solver), `ffmpeg` and `ffprobe`. Captions and the hook headline need `ffmpeg` with libass: Homebrew's `ffmpeg` lacks it; `brew install ffmpeg-full` and the backend uses it automatically (`config.ts` prepends its bin to PATH; `FFMPEG_DIR` overrides). The Docker image has it.
 
 ## Layout
 - `frontend/`: Vite, vanilla JS (`index.html`, `src/main.js`, `src/style.css`). Talks to the backend only through `/api` and `/clips`.

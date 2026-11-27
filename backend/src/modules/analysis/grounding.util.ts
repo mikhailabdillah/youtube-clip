@@ -1,7 +1,7 @@
 import type { CaptionCue } from "../captions/captions.types.js";
 import { MIN_PART_DURATION_SECONDS } from "../detection/clip-builder.util.js";
 import type { ChapterSegment, ClipCandidate } from "../detection/detection.types.js";
-import type { ChapterSummary, GeminiRefinement, KnowledgeGraph, Taxonomy } from "./analysis.types.js";
+import type { ChapterSummary, GeminiClipCaption, GeminiRefinement, KnowledgeGraph, Taxonomy } from "./analysis.types.js";
 import { cleanPostCaption } from "./post-caption.util.js";
 import { validHook } from "./moments.util.js";
 import { cueText, extractKeywords, parentBounds, pickRecommended, tokenize, withRange } from "./analysis.util.js";
@@ -62,6 +62,38 @@ export interface RefinedAnalysis {
   chapterSummaries: ChapterSummary[];
   recommendedClips: ClipCandidate[];
   rejected: string[]; // Ungrounded claims that were dropped (logged)
+  captionedKeys: string[]; // clipKey of every recommended clip whose caption Gemini wrote here
+}
+
+/** Identity of a candidate across Pass 1, Pass 2 and the recommended list (objects get copied). */
+export const clipKey = (c: ClipCandidate) => `${c.chapterIndex ?? "-"}:${c.partNumber ?? 1}:${c.rawStart}`;
+
+/**
+ * Applies GeminiService.captionClips answers to `clips` (answer id = index): a caption only when its
+ * numbers/tickers are grounded (cleaned), a hook only for clips that have a hook transition and only
+ * inside the clip (validHook). Returns new clips in the same order and the rejected claims.
+ */
+export function applyClipCaptions(
+  clips: ClipCandidate[],
+  answers: GeminiClipCaption[],
+  kg: KnowledgeGraph
+): { clips: ClipCandidate[]; rejected: string[] } {
+  const rejected: string[] = [];
+  const out = [...clips];
+  for (const a of answers) {
+    const c = Number.isInteger(a?.id) ? out[a.id] : undefined;
+    if (!c) continue;
+    const text = typeof a.caption === "string" ? a.caption : "";
+    const check = verifyGroundedClaims(text, kg);
+    if (!check.grounded) rejected.push(...check.unsupported);
+    const caption = check.grounded ? cleanPostCaption(text) : undefined;
+    const hook =
+      c.hookTransition && Number(a.hookStart) >= c.clipStart && Number(a.hookEnd) <= c.clipEnd + 1
+        ? validHook({ clipStart: c.clipStart, clipEnd: c.clipEnd, hookStart: a.hookStart, hookEnd: a.hookEnd })
+        : null;
+    out[a.id] = { ...c, ...(caption ? { postCaption: caption } : {}), ...(hook ?? {}) };
+  }
+  return { clips: out, rejected };
 }
 
 /** "#a #b #shorts" from a caption, in order, without duplicates. */
@@ -141,5 +173,6 @@ export function applyRefinement(
     const tags = c.chapterIndex !== undefined && !refinedKeys.has(`${c.chapterIndex}:${c.partNumber}`) ? chapterTags.get(c.chapterIndex) : undefined;
     return tags ? { ...c, postCaption: cleanPostCaption(`${c.label ?? c.chapterTitle ?? ""} ${tags}`) ?? c.postCaption } : c;
   });
-  return { subTopic, videoSummary, chapterSummaries, recommendedClips, rejected };
+  const captionedKeys = refinedClips.filter((c) => c.postCaption !== pass1.clips.find((p) => clipKey(p) === clipKey(c))?.postCaption).map(clipKey);
+  return { subTopic, videoSummary, chapterSummaries, recommendedClips, rejected, captionedKeys };
 }

@@ -5,7 +5,14 @@ import { sanitizeTranscribedCues } from "../captions/caption-builder.util.js";
 import type { CaptionCue } from "../captions/captions.types.js";
 import { cleanText, sanitizeAiChapters, targetChapterCount, transcriptForPrompt, type AiChapters } from "./ai-chapters.util.js";
 import type { ClipCandidate } from "../detection/detection.types.js";
-import { DOMAINS, type ChapterSummary, type Domain, type GeminiRefinement, type KnowledgeGraph } from "./analysis.types.js";
+import {
+  DOMAINS,
+  type ChapterSummary,
+  type Domain,
+  type GeminiClipCaption,
+  type GeminiRefinement,
+  type KnowledgeGraph,
+} from "./analysis.types.js";
 import { cueText, DOMAIN_RUBRICS, MAX_RECOMMENDED_CLIPS, parentBounds } from "./analysis.util.js";
 import { MAX_EDGE_SHIFT_SECONDS } from "./grounding.util.js";
 import { MAX_AI_MOMENTS, sanitizeAiMoments, type Moment } from "./moments.util.js";
@@ -60,6 +67,31 @@ const CHAPTERS_SCHEMA = {
     },
   },
   required: ["chapters"],
+};
+
+const CAPTION_RULE =
+  "caption: a ready-to-post caption for this short, in the language spoken in the video: one punchy line (max 120 characters) that makes people want to watch without giving the ending away, then 3-5 relevant hashtags ending with #shorts. Only facts from the video; no invented names, numbers or scores.";
+const HOOK_RULE =
+  "hookStart/hookEnd (seconds, same timeline as clipStart): the most compelling 6-13 seconds inside the clip range, whole sentences from its transcript (the key question, a punchline or a surprising statement). It is replayed at the very start of the short as a preview, so it must hook people on its own. Never the clip's first 5 seconds.";
+
+const CAPTIONS_SCHEMA = {
+  type: "object",
+  properties: {
+    clips: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "integer" },
+          caption: { type: "string" },
+          hookStart: { type: "number" },
+          hookEnd: { type: "number" },
+        },
+        required: ["id", "caption"],
+      },
+    },
+  },
+  required: ["clips"],
 };
 
 const DOMAIN_SCHEMA = {
@@ -187,10 +219,10 @@ export class GeminiService {
       `You may move clipStart/clipEnd by up to ${MAX_EDGE_SHIFT_SECONDS} seconds so the clip ends where the speaker finishes the thought (never on an unanswered question or before a "but"/"tapi" that continues it), but both must stay within the candidate's chapterStart..chapterEnd.`,
       `Return your best ${Math.max(topN, MAX_RECOMMENDED_CLIPS)} candidates in "clips", referenced by id, each with your score.`,
       "Write subTopic (2-4 words), videoSummary, every chapter summary and each reason in English, one or two short sentences each.",
-      "caption: a ready-to-post caption for this short, in the language spoken in the video: one punchy line (max 120 characters) that makes people want to watch without giving the ending away, then 3-5 relevant hashtags ending with #shorts. Only facts from the video; no invented names, numbers or scores.",
+      CAPTION_RULE,
       ...(wantsHook
         ? [
-            "hookStart/hookEnd (seconds, same timeline as clipStart): the most compelling 6-13 seconds inside your final clip range, whole sentences from its transcript (the key question, a punchline or a surprising statement). It is replayed at the very start of the short as a preview, so it must hook people on its own. Never the clip's first 5 seconds.",
+            HOOK_RULE,
           ]
         : []),
     ].join("\n");
@@ -266,6 +298,52 @@ export class GeminiService {
       return chapters;
     } catch (err) {
       console.warn("[analysis] Gemini chapter generation failed:", (err as Error).message);
+      return null;
+    }
+  }
+
+  /**
+   * Caption (and, for hook domains, the hook seconds) for recommended clips Pass 2 did not cover: the
+   * other parts of a chapter, or every clip when refinement failed. Answers are untrusted (applyClipCaptions).
+   */
+  async captionClips(input: {
+    title: string;
+    domain: Domain;
+    clips: ClipCandidate[];
+    cues: CaptionCue[] | null;
+    wantsHook: boolean;
+  }): Promise<GeminiClipCaption[] | null> {
+    if (!this.ai || input.clips.length === 0) return null;
+    const clips = input.clips.map((clip, id) => ({
+      id,
+      label: clip.label ?? clip.chapterTitle,
+      clipStart: clip.clipStart,
+      clipEnd: clip.clipEnd,
+      transcript: input.cues
+        ? transcriptForPrompt(input.cues.filter((c) => c.end > clip.clipStart && c.start < clip.clipEnd), 5, 1500)
+        : "",
+    }));
+    const systemInstruction = [
+      `You write the post for each short clip cut from one ${input.domain} YouTube video ("${input.title}"). Return one entry per clip id.`,
+      CAPTION_RULE,
+      "Each clip is a different moment: make every caption about what is said in that clip's transcript, not the chapter title.",
+      ...(input.wantsHook ? [HOOK_RULE] : []),
+    ].join("\n");
+    try {
+      const response = await this.generate(config.geminiModels, {
+        contents: JSON.stringify({ clips }),
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseJsonSchema: CAPTIONS_SCHEMA,
+          temperature: 0.3,
+          httpOptions: { timeout: 60_000 },
+        },
+      });
+      const parsed = JSON.parse(response.text ?? "null")?.clips;
+      return Array.isArray(parsed) ? parsed : null;
+    } catch (err) {
+      console.warn("[analysis] Gemini clip captions failed, keeping fallback captions:", (err as Error).message);
       return null;
     }
   }
