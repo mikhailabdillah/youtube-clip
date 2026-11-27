@@ -85,6 +85,7 @@ export class RenderService {
     let lastPercent = 10; // Caption log lines keep the bar where the current clip has it.
     const log = (message: string) => onProgress?.({ stage: "rendering", message, progressPercent: lastPercent });
     const captions = await this.loadCaptions(videoUrl, captionStyle, log);
+    const channelTag = await this.detection.getChannelTag(videoUrl); // credit on the hook headline
     const renderedClips: VideoClipMeta[] = [];
     const failures: string[] = [];
 
@@ -112,7 +113,8 @@ export class RenderService {
             details: { currentRank: clip.rank, total: n, renderStage: stage },
           });
         },
-          captions
+          captions,
+          channelTag
         );
       } catch (err) {
         failures.push(`Clip ${i + 1}: ${(err as Error).message}`);

@@ -22,6 +22,7 @@ import { applyClipCaptions, applyRefinement, buildKnowledgeGraph, verifyGrounded
 import {
   buildClipAssFile,
   buildHookTitleAss,
+  channelTagText,
   hookTitleText,
   wrapWords,
   cleanCues,
@@ -537,7 +538,7 @@ test("TC-23: no subtitle track + Gemini -> each clip is transcribed; a failed tr
       },
     } as any,
     { saveRenderResult: async () => {} } as any,
-    {} as any,
+    { getChannelTag: async () => "" } as any,
     {} as any,
     { getCues: async () => null } as any,
     { enabled: true, transcribeAudio: async () => null } as any
@@ -933,4 +934,33 @@ test("TC-33: hook headline = post caption without hashtags, over a dark gradient
   const raised = buildVideoFilterArgs("center", "c.ass", { start: 20, end: 31, input: "raw.mp4", frame: { width: 1920, height: 1080 }, titleAss: "c_hook.ass", captionsAss: "c_hookcap.ass" })[7];
   assert.ok(raised.startsWith("[1:v]") && raised.includes(",ass=c_hookcap.ass,setpts=PTS-STARTPTS,setsar=1,ass=c_hook.ass[hv]"));
   assert.ok(raised.includes(",ass=c.ass,setpts=PTS-STARTPTS,setsar=1[vm]"));
+});
+
+test("TC-35: the source channel is credited: a yellow pill under the hook headline, else at the top of the clip", () => {
+  assert.strictEqual(channelTagText("@Suliselalu", "Suli Selalu"), "@Suliselalu");
+  // No handle: the channel's own name, never a made-up handle; junk -> "".
+  assert.strictEqual(channelTagText("UCabc123", "Suli {Selalu}"), "Suli {Selalu}");
+  assert.strictEqual(channelTagText(undefined, undefined), "");
+  const text = "GAJI 15 JUTA TAPI MAU MAKAN HARUS PAKE PAYLATER!! TERNYATA INI ALASANNYA..";
+  const plain = buildHookTitleAss(text, 11).split("\n").filter((l) => l.startsWith("Dialogue:"));
+  const tagged = buildHookTitleAss(text, 11, undefined, "Suli {Selalu}").split("\n").filter((l) => l.startsWith("Dialogue:"));
+  assert.strictEqual(tagged.length, plain.length + 2, "pill + its text");
+  const [pill, label] = tagged.slice(-2);
+  assert.ok(pill.includes("\\p1") && pill.includes("\\c&H00D4FF&") && / b /.test(pill), "yellow rounded pill");
+  assert.ok(label.endsWith("\\c&H000000&}Suli \\{Selalu\\}"), "black text, YouTube text escaped");
+  // Headline moves up to make room; the pill sits below it, inside the frame.
+  const y = (l: string) => Number(/\\pos\(540,(\d+)\)/.exec(l)![1]);
+  assert.ok(y(tagged[3]) < y(plain[3]) && y(pill) > y(tagged[3]) && y(pill) < 1920 - 40);
+  assert.strictEqual(y(pill), y(label));
+
+  // Clips without a headline: a smaller pill at the top of the captions file, for the whole clip, above the captions.
+  const cues = [{ start: 0, end: 1, text: "hi" }];
+  assert.ok(!buildClipAssFile(cues, DEFAULT_CAPTION_STYLE).includes("\\p1"), "no credit unless asked");
+  const credited = buildClipAssFile(cues, DEFAULT_CAPTION_STYLE, undefined, 2, { tag: "@Suliselalu", duration: 72 }).split("\n");
+  const [cPill, cLabel] = credited.filter((l) => l.includes("\\an5"));
+  assert.ok(cPill.startsWith("Dialogue: 5,0:00:00.00,0:01:12.00,") && cPill.includes("\\c&H00D4FF&"));
+  assert.ok(cLabel.startsWith("Dialogue: 6,") && cLabel.endsWith("}@Suliselalu"));
+  assert.ok(y(cPill) > 170 && y(cPill) < 260, "just below the platform's top bar");
+  // No captions at all: the file holds only the credit.
+  assert.strictEqual(buildClipAssFile([], DEFAULT_CAPTION_STYLE, undefined, 2, { tag: "@x", duration: 5 }).split("\n").filter((l) => l.startsWith("Dialogue:")).length, 2);
 });

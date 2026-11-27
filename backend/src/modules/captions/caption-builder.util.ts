@@ -116,7 +116,8 @@ export function buildClipAssFile(
   cues: CaptionCue[],
   style: CaptionStyleOptions,
   playRes: { width: number; height: number } = { width: 1080, height: 1920 },
-  alignment: 2 | 8 = 2 // 2 = bottom-center (MarginV from the bottom), 8 = top-center (MarginV from the top)
+  alignment: 2 | 8 = 2, // 2 = bottom-center (MarginV from the bottom), 8 = top-center (MarginV from the top)
+  credit?: { tag: string; duration: number } // small channel pill at the top for the whole clip (clips without a hook headline)
 ): string {
   const primaryAss = hexToAssColor(style.primaryColorHex, "&H00FFFFFF");
   const outlineAss = hexToAssColor(style.outlineColorHex, "&H00000000");
@@ -139,6 +140,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
   const events = cues.map(
     (c) => `Dialogue: 0,${formatAssTime(c.start)},${formatAssTime(c.end)},Default,,0,0,0,,${escapeAssText(c.text)}`
   );
+  if (credit?.tag) {
+    // Centered just below the Shorts/TikTok top bar (170px of 1920), above the captions' layer.
+    const fontSize = Math.round(playRes.width * 0.028);
+    const end = formatAssTime(credit.duration);
+    const cy = Math.round(playRes.height * (170 / 1920) + pillHeight(fontSize) / 2);
+    for (const [i, text] of channelPillEvents(credit.tag, Math.round(playRes.width / 2), cy, fontSize).entries()) {
+      events.push(`Dialogue: ${5 + i},0:00:00.00,${end},Default,,0,0,0,,${text}`);
+    }
+  }
   return header + events.join("\n") + "\n";
 }
 
@@ -167,6 +177,38 @@ export function wrapWords(text: string, maxChars: number): string[] {
   return lines;
 }
 
+/**
+ * Credit for the source channel (yt-dlp metadata, YouTube-supplied): the "@handle" from `uploader_id`,
+ * else the channel's display name as is (never a made-up handle). "" when neither is usable.
+ */
+export function channelTagText(uploaderId: unknown, channel: unknown): string {
+  if (typeof uploaderId === "string" && /^@[\w.-]{1,40}$/.test(uploaderId)) return uploaderId;
+  return typeof channel === "string" ? channel.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40) : "";
+}
+
+/** Approximate advance width (in ems) of bold sans text, to size the tag's pill around it. */
+function textWidthEm(text: string): number {
+  let em = 0;
+  for (const ch of text) em += /[iljtfI.,:;'!|() ]/.test(ch) ? 0.3 : /[mwMW@]/.test(ch) ? 0.9 : /[A-Z0-9]/.test(ch) ? 0.68 : 0.58;
+  return em;
+}
+
+const pillHeight = (fontSize: number) => Math.round(fontSize * 0.85) * 2; // even, so the end radius is whole
+
+/** Yellow rounded pill with `tag` (escaped) in black bold, centered at (cx, cy): [drawing, label] event texts. */
+function channelPillEvents(tag: string, cx: number, cy: number, fontSize: number): [string, string] {
+  const h = pillHeight(fontSize);
+  const w = Math.round(textWidthEm(tag) * fontSize + fontSize * 1.4);
+  // Straight top/bottom, semicircle ends (bezier, 0.5523 = circle constant).
+  const r = h / 2;
+  const k = Math.round(r * 0.5523);
+  const path = `m ${r} 0 l ${w - r} 0 b ${w - r + k} 0 ${w} ${r - k} ${w} ${r} b ${w} ${r + k} ${w - r + k} ${h} ${w - r} ${h} l ${r} ${h} b ${r - k} ${h} 0 ${r + k} 0 ${r} b 0 ${r - k} ${r - k} 0 ${r} 0`;
+  return [
+    `{\\an5\\pos(${cx},${cy})\\p1\\bord0\\shad0\\c${HOOK_TITLE_YELLOW}}${path}{\\p0}`,
+    `{\\an5\\pos(${cx},${cy})\\fn${HOOK_TITLE_FONT}\\b1\\fs${fontSize}\\bord0\\shad0\\c&H000000&}${escapeAssText(tag)}`,
+  ];
+}
+
 /** Share of the frame height the hook's video keeps on top; the rest is the dark headline area (reference: ~80/20). */
 export const HOOK_VIDEO_SHARE = 0.8;
 const HOOK_GLOW = "&H003A4D&"; // dark gold #4D3A00 (ASS BGR), the warm tint at the bottom of the reference
@@ -175,13 +217,15 @@ const HOOK_GLOW = "&H003A4D&"; // dark gold #4D3A00 (ASS BGR), the warm tint at 
  * `.ass` for the hook preview, laid out like the reference: the video fills the top HOOK_VIDEO_SHARE (the
  * render crops it there and pads black below), a gradient fades the video's bottom edge into the dark text
  * area with a warm glow at the very bottom, and the headline (bold, uppercase, white with an outline) is
- * centered both ways in that area. The second-to-last line (the last when there are two) is yellow. Shown
- * from the first frame (no fade-in: players and platforms use frame 1 as the cover).
+ * centered both ways in that area. The second-to-last line (the last when there are two) is yellow. With
+ * `channelTag`, a yellow pill crediting the source channel sits under the headline. Shown from the first
+ * frame (no fade-in: players and platforms use frame 1 as the cover).
  */
 export function buildHookTitleAss(
   text: string,
   durationSeconds: number,
-  playRes: { width: number; height: number } = { width: 1080, height: 1920 }
+  playRes: { width: number; height: number } = { width: 1080, height: 1920 },
+  channelTag = ""
 ): string {
   const { width: w, height: h } = playRes;
   let size = Math.round(w * 0.068);
@@ -194,14 +238,27 @@ export function buildHookTitleAss(
   const yellow = lines.length >= 3 ? lines.length - 2 : lines.length === 2 ? 1 : -1;
   const body = lines.map((l, i) => (i === yellow ? `{\\c${HOOK_TITLE_YELLOW}}${escapeAssText(l)}{\\c&HFFFFFF&}` : escapeAssText(l))).join("\\N");
   const end = formatAssTime(durationSeconds);
+  const dialogue = (layer: number, text: string) => `Dialogue: ${layer},0:00:00.00,${end},Hook,,0,0,0,,${text}`;
   const videoBottom = Math.round(h * HOOK_VIDEO_SHARE);
-  // The headline is centered both ways in the band below the video (5 lines at 5.6% fit its 20% height).
-  const bandCenter = Math.round((videoBottom + h) / 2);
+  // The headline (+ the tag's pill) is centered both ways in the band below the video, kept 40px off the bottom.
+  const bandCenter = (videoBottom + h) / 2;
+  const textH = lines.length * size * 1.15;
+  const tagSize = Math.round(w * 0.035);
+  const pillH = pillHeight(tagSize);
+  const gap = Math.round(size * 0.35);
+  const blockH = textH + (channelTag ? gap + pillH : 0);
+  const top = Math.min(bandCenter - blockH / 2, h - 40 - blockH);
+  const textY = Math.round(top + textH / 2);
+  const cx = Math.round(w / 2);
+  const tag = channelTag
+    ? channelPillEvents(channelTag, cx, Math.round(top + textH + gap + pillH / 2), tagSize)
+        .map((t, i) => `\n${dialogue(1 + i, t)}`)
+        .join("")
+    : "";
   // Rectangles from y to below the frame, 300px past both sides (so the blur never lightens the corners);
   // \blur softens their top edge into a gradient.
   const rect = (y: number, color: string, alpha: string, blur: number) =>
     `{\\an7\\pos(-300,${y})\\p1\\bord0\\shad0\\c${color}\\alpha${alpha}\\blur${blur}}m 0 0 l ${w + 600} 0 l ${w + 600} ${h - y + 300} l 0 ${h - y + 300}{\\p0}`;
-  const dialogue = (layer: number, text: string) => `Dialogue: ${layer},0:00:00.00,${end},Hook,,0,0,0,,${text}`;
   return `[Script Info]
 ScriptType: v4.00+
 PlayResX: ${w}
@@ -218,7 +275,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 ${dialogue(0, rect(Math.round(videoBottom - h * 0.1), "&H000000&", "&H80&", 80))}
 ${dialogue(0, rect(videoBottom - 90, "&H000000&", "&H00&", 40))}
 ${dialogue(0, rect(Math.round(h * 0.88), HOOK_GLOW, "&H30&", 120))}
-${dialogue(1, `{\\an5\\pos(${Math.round(w / 2)},${bandCenter})}${body}`)}
+${dialogue(1, `{\\an5\\pos(${cx},${textY})}${body}`)}${tag}
 `;
 }
 
