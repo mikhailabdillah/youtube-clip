@@ -163,10 +163,10 @@ export class VideoProcessorService {
         console.info(`[smart-crop] ${finalFilename}: ${smart?.reason ?? "no stable face, blur_bg"}`);
         if (smart) layout = smart;
       }
-      // Hook preview (games): replayed before the clip, then a color-bars transition. Needs audio to concat; a silent slice skips it.
+      // Hook preview: replayed before the clip, joined by its transition (color bars or light leak). Needs audio to concat; a silent slice skips it.
       const hook =
         clip.hookStart !== undefined && clip.hookEnd !== undefined && (await this.hasAudio(rawPath))
-          ? { start: clip.hookStart - clip.clipStart, end: clip.hookEnd - clip.clipStart, input: rawPath, frame }
+          ? { start: clip.hookStart - clip.clipStart, end: clip.hookEnd - clip.clipStart, input: rawPath, frame, transition: clip.hookTransition }
           : undefined;
       const ffmpegArgs = ["-y", "-hide_banner", "-loglevel", "error", "-i", rawPath, ...buildVideoFilterArgs(layout, assFileName, hook)];
       if (!hook) ffmpegArgs.push("-map", "0:a:0?");
@@ -194,6 +194,7 @@ export class VideoProcessorService {
       throw err;
     } finally {
       await unlink(rawPath).catch(() => {});
+      await unlink(`${rawPath}.part`).catch(() => {}); // yt-dlp's partial file when the download was aborted
       await unlink(assPath).catch(() => {});
       await unlink(audioPath).catch(() => {});
     }

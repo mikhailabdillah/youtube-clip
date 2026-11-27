@@ -68,6 +68,7 @@ This document defines the formal release and verification criteria for **Project
 * **AC-7.6 (Moments):** A sports, games or music video is never cut into chapter parts: every recommended clip is one event, `before + after` seconds around it (sports 35s), with Gemini's label as its title when Gemini runs, otherwise a heatmap/chat peak. A football highlights video with Gemini lists its goals and big saves by name.
 * **AC-7.8 (Game clips):** A games recommendation is ~50–80s long, ends on a finished sentence when there is a transcript, and its rendered MP4 starts with its 2–15s hook, then 0.5s of color bars with a 1 kHz beep, then the full clip (file length = hook + 0.5s + clip).
 * **AC-7.10 (Post captions):** Every rendered clip card shows a single-line caption ending in `#shorts` with a working Copy button; a Gemini caption that cites a number not in the source is replaced by the fallback.
+* **AC-7.11 (Talk hooks):** A finance, podcast/talk or entertainment video analyzed without a cut length gives parts of about 60–120s, each with a 6–15s hook; the rendered MP4 is hook + clip long and shows a warm flash at the cut.
 * **AC-7.9 (Cut tail):** No speech-based cut ends before the last word: the end is at least 0.3s after it, unless the next sentence starts sooner.
 * **AC-7.7 (Auto domain):** A Sports/Gaming/Music category video stays in that domain even when its transcript mentions money; a podcast that talks about salaries is `podcast_talk`, not `finance`.
 * **AC-7.4 (Filename):** Covered by AC-4.4. *(v2.2 AC-2.4)*

@@ -5,13 +5,14 @@ import { DOMAINS, type Domain } from "../analysis.types.js";
 
 export interface AnalyzeDto {
   url: string;
-  cutDuration: CutDurationSetting;
+  cutDuration?: CutDurationSetting; // undefined: the domain's default part length
   domainOverride: Domain | null;
 }
 
 /**
  * Validates POST /api/v1/videos/analyze { url, cutDurationSeconds, domainOverride }.
- * cutDurationSeconds: seconds, or null / "full" for Full Chapter; missing -> 40.
+ * cutDurationSeconds: seconds, or null / "full" for Full Chapter; missing -> the domain default
+ * (DOMAIN_RUBRICS[d].partSeconds, else 40); not a usable number -> 40.
  * The URL itself is validated by resolveInput() in the service (bad input -> 200 + message).
  */
 export function parseAnalyzeDto(body: any): AnalyzeDto {
@@ -21,8 +22,14 @@ export function parseAnalyzeDto(body: any): AnalyzeDto {
   }
   const raw = body?.cutDurationSeconds;
   const seconds = Number(raw);
-  const cutDuration: CutDurationSetting =
-    raw === null || raw === "full" ? "full" : Number.isFinite(seconds) && seconds >= MIN_PART_DURATION_SECONDS ? seconds : 40;
+  const cutDuration: CutDurationSetting | undefined =
+    raw === undefined
+      ? undefined
+      : raw === null || raw === "full"
+        ? "full"
+        : Number.isFinite(seconds) && seconds >= MIN_PART_DURATION_SECONDS
+          ? seconds
+          : 40;
   const domainOverride = DOMAINS.includes(body?.domainOverride) ? (body.domainOverride as Domain) : null;
   return { url: url.trim(), cutDuration, domainOverride };
 }

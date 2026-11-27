@@ -12,6 +12,10 @@ export interface HeatmapSegment {
 
 export type DetectionSource = "chapters" | "heatmap" | "live_chat" | "moments"; // moments: Gemini-found events (analysis only)
 
+/** Hook -> clip cut: TV color bars + beep (games), or a warm light-leak flash (talk/entertainment). */
+export const HOOK_TRANSITIONS = ["bars", "light_leak"] as const;
+export type HookTransition = (typeof HOOK_TRANSITIONS)[number];
+
 export interface ClipCandidate {
   rank: number;
   source: DetectionSource;
@@ -29,8 +33,9 @@ export interface ClipCandidate {
   formattedRange: string;
   hypeScore: number; // 1.0 for chapters; 0.0 - 1.0 for heatmap/live_chat
   postCaption?: string; // Ready-to-post caption + hashtags (Gemini, else buildPostCaption)
-  hookStart?: number; // Optional 2-15s preview inside [clipStart, clipEnd], played again at the start (games)
+  hookStart?: number; // Optional 2-15s preview inside [clipStart, clipEnd], played again at the start
   hookEnd?: number;
+  hookTransition?: HookTransition; // Cut between the hook and the clip (default "bars")
   clipScore?: number; // 0-100 integer, set by the analysis module
   reason?: string; // Why it scored that way, e.g. "Topic: saham, gaji • Clean sentence finish"
 }

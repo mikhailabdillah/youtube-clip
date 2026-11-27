@@ -37,6 +37,8 @@ const RESPONSE_SCHEMA = {
           clipEnd: { type: "number" },
           reason: { type: "string" },
           caption: { type: "string" },
+          hookStart: { type: "number" },
+          hookEnd: { type: "number" },
         },
         required: ["id", "clipScore", "clipStart", "clipEnd", "reason", "caption"],
       },
@@ -152,6 +154,8 @@ export class GeminiService {
   }): Promise<GeminiRefinement | null> {
     if (!this.ai) return null;
     const { kg, topN } = input;
+    const rubric = DOMAIN_RUBRICS[kg.video.domain];
+    const wantsHook = rubric.mode === "topic" && !!rubric.hook;
 
     const candidates = input.clips
       .map((clip, id) => ({ clip, id }))
@@ -168,7 +172,10 @@ export class GeminiService {
           clipStart: clip.clipStart,
           clipEnd: clip.clipEnd,
           pass1Score: clip.clipScore,
-          excerpt: cueText(input.cues, clip.clipStart, clip.clipEnd).slice(0, 400),
+          // Hook domains need timestamps to pick the hook seconds; others keep the short plain excerpt.
+          ...(wantsHook && input.cues
+            ? { transcript: transcriptForPrompt(input.cues.filter((c) => c.end > clip.clipStart && c.start < clip.clipEnd), 5, 1500) }
+            : { excerpt: cueText(input.cues, clip.clipStart, clip.clipEnd).slice(0, 400) }),
         };
       });
 
@@ -181,6 +188,11 @@ export class GeminiService {
       `Return your best ${Math.max(topN, MAX_RECOMMENDED_CLIPS)} candidates in "clips", referenced by id, each with your score.`,
       "Write subTopic (2-4 words), videoSummary, every chapter summary and each reason in English, one or two short sentences each.",
       "caption: a ready-to-post caption for this short, in the language spoken in the video: one punchy line (max 120 characters) that makes people want to watch without giving the ending away, then 3-5 relevant hashtags ending with #shorts. Only facts from the video; no invented names, numbers or scores.",
+      ...(wantsHook
+        ? [
+            "hookStart/hookEnd (seconds, same timeline as clipStart): the most compelling 6-13 seconds inside your final clip range, whole sentences from its transcript (the key question, a punchline or a surprising statement). It is replayed at the very start of the short as a preview, so it must hook people on its own. Never the clip's first 5 seconds.",
+          ]
+        : []),
     ].join("\n");
 
     try {
