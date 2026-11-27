@@ -1,9 +1,11 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { config } from "../../common/config/config.js";
 import type { CaptionsService } from "../captions/captions.service.js";
 import { buildClipsFromChapters, findTopHypePeaks } from "../detection/clip-builder.util.js";
 import type { DetectionService } from "../detection/detection.service.js";
 import type { YoutubeDlService } from "../youtube/youtube-dl.service.js";
-import { resolveInput } from "../youtube/youtube-url.util.js";
+import { isValidVideoId, resolveInput } from "../youtube/youtube-url.util.js";
 import type { AiChapters } from "./ai-chapters.util.js";
 import type { AnalyzeResult, Domain, Taxonomy } from "./analysis.types.js";
 import { buildPass1Analysis, classifyDomain, cueText, DOMAIN_RUBRICS, MAX_RECOMMENDED_CLIPS } from "./analysis.util.js";
@@ -20,11 +22,10 @@ import { buildMomentClips, rewindowPeaks, type Moment } from "./moments.util.js"
  * - "topic" domains: let Gemini write chapters when the video has none, cut them into parts;
  * - "moment" domains (sports, games, music): one short clip per event Gemini finds, or per heatmap/chat peak;
  * summarize every chapter from the transcript, score every candidate 0-100, then optionally refine with Gemini.
+ * Results with clips are saved to data/analyses/<videoId>.json and served from there until `refresh`.
  */
 export class AnalysisService {
   private static readonly CACHE_TTL_MS = 15 * 60 * 1000;
-  // Cut-duration and domain changes re-analyze; caching keeps a toggle back from re-calling Gemini.
-  private readonly cache = new Map<string, { at: number; result: AnalyzeResult }>();
   // Per video, so a cut-duration or domain change does not ask Gemini for chapters again. Failures are not cached.
   private readonly aiChapterCache = new Map<string, { at: number; value: AiChapters }>();
   private readonly aiDomainCache = new Map<string, { at: number; value: Domain }>();
@@ -34,16 +35,25 @@ export class AnalysisService {
     private readonly detection: DetectionService,
     private readonly youtubeDl: YoutubeDlService,
     private readonly captions: CaptionsService,
-    private readonly gemini: GeminiService
+    private readonly gemini: GeminiService,
+    private readonly savedDir = config.analysisDir
   ) {}
 
-  async analyze({ url, cutDuration, domainOverride }: AnalyzeDto): Promise<AnalyzeResult> {
+  async analyze({ url, cutDuration, domainOverride, refresh }: AnalyzeDto): Promise<AnalyzeResult> {
     const resolution = await resolveInput(url);
     let targetUrl = resolution.resolvedUrl;
+    let videoId = resolution.videoId;
     if (resolution.type === "channel") {
       const channelVideos = await this.youtubeDl.fetchChannelLatestVideoIds(resolution.resolvedUrl, 1);
       if (channelVideos.length === 0) throw new Error("No accessible videos found for this channel.");
-      targetUrl = `https://www.youtube.com/watch?v=${channelVideos[0].videoId}`;
+      videoId = channelVideos[0].videoId;
+      targetUrl = `https://www.youtube.com/watch?v=${videoId}`;
+    }
+    // Same link, cut duration and domain as before: answer from disk, no yt-dlp or Gemini call.
+    const variant = `${cutDuration ?? "auto"}|${domainOverride ?? ""}`;
+    if (!refresh && isValidVideoId(videoId)) {
+      const saved = (await this.readSaved(videoId))[variant];
+      if (saved) return { ...saved.result, savedAt: saved.savedAt };
     }
 
     // Heatmap/chat tiers: enough peaks to fill the recommended list, not just TOP_N_CLIPS.
@@ -66,13 +76,9 @@ export class AnalysisService {
     if (!canUseGemini && (detection.source === "none" || detection.clips.length === 0)) return empty;
 
     const now = Date.now();
-    for (const cache of [this.cache, this.aiChapterCache, this.aiDomainCache, this.aiMomentCache] as Map<string, { at: number }>[]) {
+    for (const cache of [this.aiChapterCache, this.aiDomainCache, this.aiMomentCache] as Map<string, { at: number }>[]) {
       for (const [k, entry] of cache) if (now - entry.at >= AnalysisService.CACHE_TTL_MS) cache.delete(k);
     }
-    const cacheKey = `${detection.videoId}|${cutDuration ?? "auto"}|${domainOverride ?? ""}`;
-    const hit = this.cache.get(cacheKey);
-    if (hit) return hit.result;
-
     // Canonical URL so the render step reuses this download from the captions cache.
     const videoUrl = `https://www.youtube.com/watch?v=${detection.videoId}`;
     const cues = languages.length ? await this.captions.getCues(videoUrl, languages[0]) : null;
@@ -192,7 +198,7 @@ export class AnalysisService {
         // Gemini already watched the video and scored each moment; a text-only second pass adds nothing.
         result.videoSummary = aiMoments.summary || result.videoSummary;
         result.scoredBy = "gemini";
-        this.cache.set(cacheKey, { at: now, result });
+        await this.save(detection.videoId, variant, result);
         return result;
       }
       let captioned = new Set<string>();
@@ -245,7 +251,27 @@ export class AnalysisService {
       }
     }
 
-    this.cache.set(cacheKey, { at: now, result });
+    await this.save(detection.videoId, variant, result);
     return result;
+  }
+
+  /** Saved results for one video, keyed by `${cutDuration}|${domainOverride}`. Missing or broken file: none. */
+  private async readSaved(videoId: string): Promise<Record<string, { savedAt: string; result: AnalyzeResult }>> {
+    return readFile(join(this.savedDir, `${videoId}.json`), "utf-8")
+      .then((raw) => JSON.parse(raw))
+      .catch(() => ({}));
+  }
+
+  /** Saving is best effort: a disk error only logs, the analysis is still returned. */
+  private async save(videoId: string, variant: string, result: AnalyzeResult): Promise<void> {
+    if (!isValidVideoId(videoId)) return;
+    try {
+      const all = await this.readSaved(videoId);
+      all[variant] = { savedAt: new Date().toISOString(), result };
+      await mkdir(this.savedDir, { recursive: true });
+      await writeFile(join(this.savedDir, `${videoId}.json`), JSON.stringify(all), "utf-8");
+    } catch (err) {
+      console.warn(`[analysis] Could not save the analysis of ${videoId}:`, (err as Error).message);
+    }
   }
 }

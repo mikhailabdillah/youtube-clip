@@ -1,4 +1,7 @@
 import assert from "node:assert";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { parseAnalyzeDto } from "../src/modules/analysis/dto/analyze.dto.js";
 import { parseTimestamp, sanitizeAiChapters, transcriptForPrompt } from "../src/modules/analysis/ai-chapters.util.js";
@@ -169,11 +172,13 @@ test("parseAnalyzeDto: null cutDurationSeconds = Full Chapter, unknown domain ig
     url: "x",
     cutDuration: "full",
     domainOverride: "finance",
+    refresh: false,
   });
-  assert.deepStrictEqual(parseAnalyzeDto({ url: "x", cutDurationSeconds: 1, domainOverride: "nope" }), {
+  assert.deepStrictEqual(parseAnalyzeDto({ url: "x", cutDurationSeconds: 1, domainOverride: "nope", refresh: "yes" }), {
     url: "x",
     cutDuration: 40,
     domainOverride: null,
+    refresh: false, // only a real `true` skips the saved analysis
   });
 });
 
@@ -438,7 +443,11 @@ test("TC-22: Gemini chapters are sanitized: valid times only, sorted, >= 30s apa
 });
 
 /** Detection with no creator chapters (heatmap tier), Gemini faked. */
-function fakeAnalysis(aiChapters: unknown, ai: { domain?: string | null; moments?: unknown; captions?: unknown } = {}) {
+function fakeAnalysis(
+  aiChapters: unknown,
+  ai: { domain?: string | null; moments?: unknown; captions?: unknown } = {},
+  savedDir = mkdtempSync(join(tmpdir(), "clipper-analyses-")) // never the real data/analyses/
+) {
   const detection = {
     videoId: "abcdefghijk",
     title: "Stream",
@@ -463,10 +472,34 @@ function fakeAnalysis(aiChapters: unknown, ai: { domain?: string | null; moments
     { detectHypeClips: async () => detection } as any,
     {} as any,
     { getCues: async () => null } as any,
-    gemini as any
+    gemini as any,
+    savedDir
   );
-  return { service, calls };
+  return { service, calls, savedDir };
 }
+
+test("a pasted link is analyzed once: later pastes (and restarts) read data/analyses/, refresh fetches again", async () => {
+  const chapters = sanitizeAiChapters([{ start: "0:00", title: "Intro", summary: "Opens." }, { start: "5:00", title: "Main", summary: "Talk." }], 600);
+  const url = "https://youtu.be/abcdefghijk";
+  const { service, calls, savedDir } = fakeAnalysis(chapters);
+  const first = await service.analyze({ url, cutDuration: 40, domainOverride: null });
+  assert.strictEqual(first.savedAt, undefined);
+  const callsAfterFirst = calls.length;
+
+  // A new service on the same folder = a server restart. Same link and settings: no detection, no Gemini.
+  const restarted = fakeAnalysis(chapters, {}, savedDir);
+  const again = await restarted.service.analyze({ url: "abcdefghijk", cutDuration: 40, domainOverride: null });
+  assert.ok(again.savedAt && !Number.isNaN(Date.parse(again.savedAt)));
+  assert.strictEqual(JSON.stringify({ ...again, savedAt: undefined }), JSON.stringify(first));
+  assert.strictEqual(restarted.calls.length, 0);
+
+  // Other settings are their own entry; refresh skips the saved one and overwrites it.
+  await service.analyze({ url, cutDuration: "full", domainOverride: null });
+  const refreshed = await restarted.service.analyze({ url, cutDuration: 40, domainOverride: null, refresh: true });
+  assert.strictEqual(refreshed.savedAt, undefined);
+  assert.ok(restarted.calls.length > 0);
+  assert.ok(calls.length > callsAfterFirst);
+});
 
 test("TC-22: a video without chapters gets Gemini chapters; Gemini failing keeps the heatmap result", async () => {
   const ai = sanitizeAiChapters(

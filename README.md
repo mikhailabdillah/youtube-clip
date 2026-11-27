@@ -105,3 +105,4 @@ pnpm typecheck
 | `CROP_MODE` | `smart` | `smart`, `blur_bg`, `pad_black`, `center` or `original` (daemon; the Web UI picks per render) |
 | `OUTPUT_DIR` | `./clips` | Directory for rendered vertical video clips |
 | `STATE_FILE` | `./data/poller-state.json` | Daemon state file |
+| `ANALYSIS_DIR` | `./data/analyses` | Saved video analyses (a pasted link is not fetched again) |

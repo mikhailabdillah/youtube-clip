@@ -7,10 +7,11 @@ export interface AnalyzeDto {
   url: string;
   cutDuration?: CutDurationSetting; // undefined: the domain's default part length
   domainOverride: Domain | null;
+  refresh?: boolean; // true: ignore the saved analysis and fetch the video again
 }
 
 /**
- * Validates POST /api/v1/videos/analyze { url, cutDurationSeconds, domainOverride }.
+ * Validates POST /api/v1/videos/analyze { url, cutDurationSeconds, domainOverride, refresh }.
  * cutDurationSeconds: seconds, or null / "full" for Full Chapter; missing -> the domain default
  * (DOMAIN_RUBRICS[d].partSeconds, else 40); not a usable number -> 40.
  * The URL itself is validated by resolveInput() in the service (bad input -> 200 + message).
@@ -31,5 +32,5 @@ export function parseAnalyzeDto(body: any): AnalyzeDto {
           ? seconds
           : 40;
   const domainOverride = DOMAINS.includes(body?.domainOverride) ? (body.domainOverride as Domain) : null;
-  return { url: url.trim(), cutDuration, domainOverride };
+  return { url: url.trim(), cutDuration, domainOverride, refresh: body?.refresh === true };
 }
