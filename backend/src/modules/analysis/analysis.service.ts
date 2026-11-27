@@ -9,7 +9,10 @@ import type { AnalyzeResult, Domain, Taxonomy } from "./analysis.types.js";
 import { buildPass1Analysis, classifyDomain, cueText, DOMAIN_RUBRICS, MAX_RECOMMENDED_CLIPS } from "./analysis.util.js";
 import type { AnalyzeDto } from "./dto/analyze.dto.js";
 import type { GeminiService } from "./gemini.service.js";
-import { applyRefinement, buildKnowledgeGraph, verifyGroundedClaims } from "./grounding.util.js";
+import { applyClipCaptions, applyRefinement, buildKnowledgeGraph, clipKey, verifyGroundedClaims } from "./grounding.util.js";
+
+/** Most recommended clips captioned in the follow-up Gemini request (bounds prompt size). */
+const MAX_CAPTION_CLIPS = 20;
 import { buildMomentClips, rewindowPeaks, type Moment } from "./moments.util.js";
 
 /**
@@ -192,6 +195,7 @@ export class AnalysisService {
         this.cache.set(cacheKey, { at: now, result });
         return result;
       }
+      let captioned = new Set<string>();
       const refinement = await this.gemini.refine({
         kg,
         videoSummary: pass1.videoSummary,
@@ -216,6 +220,28 @@ export class AnalysisService {
         result.chapterSummaries = refined.chapterSummaries;
         result.recommendedClips = refined.recommendedClips;
         result.scoredBy = "gemini";
+        captioned = new Set(refined.captionedKeys);
+      }
+
+      // Every recommended clip gets Gemini's caption (and hook): parts Pass 2 did not return, or all of them
+      // if it failed. One request, at most MAX_CAPTION_CLIPS clips; the rest keep their fallback.
+      const missing = result.recommendedClips
+        .map((clip, i) => ({ clip, i }))
+        .filter(({ clip }) => !captioned.has(clipKey(clip)))
+        .slice(0, MAX_CAPTION_CLIPS);
+      const answers = missing.length
+        ? await this.gemini.captionClips({
+            title: detection.title,
+            domain: pass1.taxonomy.domain,
+            clips: missing.map((m) => m.clip),
+            cues,
+            wantsHook: rubric.mode === "topic" && !!rubric.hook,
+          })
+        : null;
+      if (answers) {
+        const applied = applyClipCaptions(missing.map((m) => m.clip), answers, kg);
+        if (applied.rejected.length) console.warn(`[analysis] Dropped ungrounded Gemini captions for ${detection.videoId}:`, applied.rejected.slice(0, 10));
+        missing.forEach((m, j) => (result.recommendedClips[m.i] = applied.clips[j]));
       }
     }
 

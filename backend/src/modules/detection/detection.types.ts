@@ -12,8 +12,8 @@ export interface HeatmapSegment {
 
 export type DetectionSource = "chapters" | "heatmap" | "live_chat" | "moments"; // moments: Gemini-found events (analysis only)
 
-/** Hook -> clip cut: TV color bars + beep (games), or a warm light-leak flash (talk/entertainment). */
-export const HOOK_TRANSITIONS = ["bars", "light_leak"] as const;
+/** Hook -> clip cut: TV color bars + beep (games), or a dip to black (talk/entertainment). */
+export const HOOK_TRANSITIONS = ["bars", "blackout"] as const;
 export type HookTransition = (typeof HOOK_TRANSITIONS)[number];
 
 export interface ClipCandidate {

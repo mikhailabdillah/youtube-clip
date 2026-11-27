@@ -2,7 +2,17 @@ import { resolve } from "node:path";
 import type { InferenceSession } from "onnxruntime-node";
 import { ROOT_DIR } from "../../common/config/config.js";
 import { streamRecords } from "../../common/utils/exec.util.js";
-import { chooseSmartLayout, decodeYunet, YUNET_SIZE, type Box, type SmartLayout } from "./smart-crop.util.js";
+import {
+  chooseSmartLayout,
+  decodeYunet,
+  flatnessOf,
+  sharpnessIn,
+  toGray,
+  YUNET_SIZE,
+  type Box,
+  type FrameFlatness,
+  type SmartLayout,
+} from "./smart-crop.util.js";
 
 /** OpenCV Zoo's YuNet face detector (Apache-2.0), committed next to the backend. */
 const MODEL_PATH = resolve(ROOT_DIR, "backend/models/face_detection_yunet_2023mar.onnx");
@@ -27,13 +37,27 @@ export class FaceDetectorService {
         "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1",
       ];
       const frames: Box[][] = [];
+      const flatness: FrameFlatness[] = [];
+      const [contentW, contentH] = [Math.round(frame.width * k), Math.round(frame.height * k)];
       for await (const bgr of streamRecords("ffmpeg", args, YUNET_SIZE * YUNET_SIZE * 3)) {
         const out = await session.run({ input: new ort.Tensor("float32", toChw(bgr), [1, 3, YUNET_SIZE, YUNET_SIZE]) });
         const data = Object.fromEntries(Object.entries(out).map(([name, t]) => [name, t.data as Float32Array]));
+        // Sharpness (drops blurred background faces) and flatness (finds whiteboard/screen panels) on the model frame.
+        const gray = toGray(bgr, YUNET_SIZE);
+        flatness.push({ ...flatnessOf(gray, YUNET_SIZE, contentW, contentH), bandPx: 8 / k });
         // Back to source pixels (the frame was scaled by k and padded right/bottom).
-        frames.push(decodeYunet(data).map((b) => ({ x: b.x / k, y: b.y / k, w: b.w / k, h: b.h / k, score: b.score })));
+        frames.push(
+          decodeYunet(data).map((b) => ({
+            x: b.x / k,
+            y: b.y / k,
+            w: b.w / k,
+            h: b.h / k,
+            score: b.score,
+            sharpness: sharpnessIn(gray, YUNET_SIZE, b),
+          }))
+        );
       }
-      return chooseSmartLayout(frames, SAMPLE_FPS, frame.width, frame.height);
+      return chooseSmartLayout(frames, SAMPLE_FPS, frame.width, frame.height, flatness);
     } catch (err) {
       this.session = undefined; // retry the model load next time (e.g. a transient read error)
       console.warn("[smart-crop] Face detection failed, using blur_bg:", (err as Error).message);
