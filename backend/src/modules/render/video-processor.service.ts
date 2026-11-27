@@ -4,7 +4,7 @@ import { config, getYtDlpAntiBlockArgs, type CropMode } from "../../common/confi
 import { execFileAsync } from "../../common/utils/exec.util.js";
 import { formatSeconds } from "../../common/utils/time.util.js";
 import { buildClipAssFile, buildHookTitleAss, hookTitleText, sliceCuesForClip } from "../captions/caption-builder.util.js";
-import type { CaptionCue, CaptionStyleOptions } from "../captions/captions.types.js";
+import { DEFAULT_CAPTION_STYLE, type CaptionCue, type CaptionStyleOptions } from "../captions/captions.types.js";
 import type { ClipCandidate } from "../detection/detection.types.js";
 import type { FaceDetectorService } from "./face-detector.service.js";
 import { buildOutputFilename, buildVideoFilterArgs, toFriendlyError, type Layout, type RenderStage } from "./video-processor.util.js";
@@ -83,11 +83,12 @@ export class VideoProcessorService {
     clip: ClipCandidate,
     cropModeOverride?: CropMode,
     onStage?: (stage: RenderStage) => void,
-    captions?: ClipCaptions
+    captions?: ClipCaptions,
+    channelTag?: string
   ): Promise<string> {
     if (this.activeRenders >= VideoProcessorService.MAX_CONCURRENT_RENDERS) onStage?.("queued");
     return this.withRenderSlot(() =>
-      this.renderClip(videoUrl, videoId, clip, cropModeOverride ?? config.cropMode, onStage, captions)
+      this.renderClip(videoUrl, videoId, clip, cropModeOverride ?? config.cropMode, onStage, captions, channelTag)
     );
   }
 
@@ -97,7 +98,8 @@ export class VideoProcessorService {
     clip: ClipCandidate,
     cropMode: CropMode,
     onStage?: (stage: RenderStage) => void,
-    captions?: ClipCaptions
+    captions?: ClipCaptions,
+    channelTag?: string
   ): Promise<string> {
     const videoOutDir = join(config.outputDir, videoId);
     await mkdir(videoOutDir, { recursive: true });
@@ -145,19 +147,12 @@ export class VideoProcessorService {
         throw new Error("YouTube only sent audio for this clip. Update yt-dlp and check that deno is installed.");
       }
 
-      // 2. Captions: slice + rebase this clip's cues into a sibling .ass file (removed in `finally`).
+      // 2. Captions: slice + rebase this clip's cues (written to a sibling .ass file in step 3, removed in `finally`).
       let assFileName: string | undefined;
       let clipCues = captions?.cues ? sliceCuesForClip(captions.cues, clip.clipStart, clip.clipEnd) : [];
       if (captions && !captions.cues && captions.transcribe) {
         onStage?.("transcribing");
         clipCues = (await this.transcribeClip(rawPath, audioPath, clip.duration, captions.transcribe)) ?? [];
-      }
-      if (captions && clipCues.length > 0) {
-        // `original` keeps the source frame: match its aspect so libass does not stretch the text.
-        const playRes =
-          cropMode === "original" ? { width: Math.round((1920 * frame.width) / frame.height), height: 1920 } : undefined;
-        await writeFile(assPath, buildClipAssFile(clipCues, captions.style, playRes), "utf-8");
-        assFileName = basename(assPath);
       }
 
       // 3. Render MP4 via ffmpeg
@@ -170,19 +165,26 @@ export class VideoProcessorService {
       }
       // Hook preview: replayed before the clip, joined by its transition (color bars or dip to black). Needs audio to concat; a silent slice skips it.
       const hasHook = clip.hookStart !== undefined && clip.hookEnd !== undefined && (await this.hasAudio(rawPath));
-      // Headline over the hook: the post caption without hashtags (needs libass, like captions).
+      // Headline over the hook: the post caption without hashtags + the channel credit (needs libass, like captions).
       let titleAss: string | undefined;
       let hookCaptionsAss: string | undefined;
       const title = clip.postCaption ? hookTitleText(clip.postCaption) : "";
+      // `original` keeps the source frame: match its aspect so libass does not stretch the text.
+      const playRes = cropMode === "original" ? { width: Math.round((1920 * frame.width) / frame.height), height: 1920 } : undefined;
       if (hasHook && title && (await this.hasLibass())) {
-        const playRes = layout === "original" ? { width: Math.round((1920 * frame.width) / frame.height), height: 1920 } : undefined;
-        await writeFile(hookAssPath, buildHookTitleAss(title, clip.hookEnd! - clip.hookStart!, playRes), "utf-8");
+        await writeFile(hookAssPath, buildHookTitleAss(title, clip.hookEnd! - clip.hookStart!, playRes, channelTag), "utf-8");
         titleAss = basename(hookAssPath);
         // The speech captions move to the top of the hook video, away from the headline below it.
-        if (captions && assFileName) {
+        if (captions && clipCues.length > 0) {
           await writeFile(hookCapPath, buildClipAssFile(clipCues, { ...captions.style, marginBottom: HOOK_CAPTION_TOP }, playRes, 8), "utf-8");
           hookCaptionsAss = basename(hookCapPath);
         }
+      }
+      // Channel credit: the headline carries it; without one, a small pill at the top of the whole clip.
+      const credit = !titleAss && channelTag && (await this.hasLibass()) ? { tag: channelTag, duration: clip.duration } : undefined;
+      if (clipCues.length > 0 || credit) {
+        await writeFile(assPath, buildClipAssFile(clipCues, captions?.style ?? DEFAULT_CAPTION_STYLE, playRes, 2, credit), "utf-8");
+        assFileName = basename(assPath);
       }
       const hook = hasHook
         ? {

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { getYtDlpAntiBlockArgs } from "../../common/config/config.js";
 import { execFileAsync } from "../../common/utils/exec.util.js";
-import { listCaptionLanguages } from "../captions/caption-builder.util.js";
+import { channelTagText, listCaptionLanguages } from "../captions/caption-builder.util.js";
 import { buildClipsFromChapters, findTopHypePeaks } from "./clip-builder.util.js";
 import type {
   ChapterSegment,
@@ -51,7 +51,14 @@ export class DetectionService {
       tags: m.tags,
       description: typeof m.description === "string" ? m.description.slice(0, 5000) : "",
       captionLanguages: listCaptionLanguages(m.subtitles, m.automatic_captions, m.language),
+      channelTag: channelTagText(m.uploader_id, m.channel ?? m.uploader),
     };
+  }
+
+  /** Source-channel credit for the hook (cached metadata, else one yt-dlp call). "" when unknown; never throws. */
+  async getChannelTag(videoUrl: string): Promise<string> {
+    const meta = this.metaCache.get(videoUrl)?.meta ?? (await this.fetchVideoMeta(videoUrl).catch(() => null));
+    return typeof meta?.channelTag === "string" ? meta.channelTag : "";
   }
 
   /**
