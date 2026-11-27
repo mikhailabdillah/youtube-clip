@@ -1,5 +1,5 @@
 // Application State
-let selectedCropMode = "blur_bg";
+let selectedCropMode = "smart";
 let selectedDomainOverride = null; // null = auto-detected domain
 let currentInspectionData = null; // AnalyzeResult from /api/v1/videos/analyze
 let debounceTimer = null;

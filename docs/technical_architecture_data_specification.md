@@ -112,7 +112,7 @@ backend/    Express 5 API, NestJS-style modules wired by hand (no decorators / r
 | `jobs` | In-memory jobs, SSE fan-out (`/api/jobs`) | none |
 | `captions` | `.vtt` download (`CaptionsService`, 15m cache), VTT clean-up, `.ass` builder, hex → ASS colors | none |
 | `analysis` | `/api/v1/videos/analyze`: summaries, taxonomy, 0–100 scoring (`analysis.util.ts`), Knowledge Graph + grounding (`grounding.util.ts`), optional `GeminiService` | detection, youtube, captions |
-| `render` | `VideoProcessorService` (download + caption + encode, limiter), batch render, `/api/v1/clips/render`, `/api/process` | library, detection, youtube, jobs, captions |
+| `render` | `VideoProcessorService` (download + caption + encode, limiter), `FaceDetectorService` (Smart 9:16 face detection), batch render, `/api/v1/clips/render`, `/api/process` | library, detection, youtube, jobs, captions |
 | `poller` | Channel polling daemon + JSON state repository | youtube, detection, render |
 
 ## 2. Core Data Structures (`TypeScript`)
@@ -122,7 +122,7 @@ backend/    Express 5 API, NestJS-style modules wired by hand (no decorators / r
 export type DetectionSource = "chapters" | "heatmap" | "live_chat" | "moments"; // moments: Gemini events (analysis only)
 export type CutDurationSetting = number | "full";        // "full" = Full Chapter mode
 // backend/src/common/config/config.ts
-export type CropMode = "blur_bg" | "pad_black" | "original" | "center";
+export type CropMode = "smart" | "blur_bg" | "pad_black" | "original" | "center"; // smart: default
 
 export interface ChapterSegment {
   start_time: number;
@@ -273,7 +273,12 @@ Implemented in `backend/src/modules/render/video-processor.util.ts` as `formatNu
   The background is blurred at quarter size and then upscaled, which looks the same and is ~4x faster than blurring at 1080x1920.
 * **On failure:** both `*_raw.mp4` and any half-written final MP4 are deleted. `toFriendlyError()` turns the raw execFile error (full command line plus stderr) into one short line, e.g. `Download failed: This video is unavailable`, and logs the full error to the server console.
 * **Progress:** `downloadAndCropClip(..., onStage)` reports `queued` → `downloading` → `encoding`. Each clip owns an equal slice of 10–95%, and a clip only counts as done once its MP4 exists.
-* **`blur_bg` (default):**
+* **`smart` (default):** `FaceDetectorService.smartLayout(raw, frame)` runs before the encode. ffmpeg streams 2 frames/s of the slice, scaled to fit 640x640 and padded right/bottom, as raw BGR (`streamRecords`, so a long clip never sits in memory) into OpenCV Zoo's YuNet face detector (`backend/models/face_detection_yunet_2023mar.onnx`, Apache-2.0, ~230 KB) on `onnxruntime-node` (CPU, ~10 ms/frame). `smart-crop.util.ts` (pure, unit-tested) then:
+  * `decodeYunet`: score `sqrt(cls*obj)` ≥ 0.8 (real faces, even a 50px facecam, scored ≥ 0.84 on test footage; textured backgrounds ~0.75), NMS at IoU 0.3.
+  * `classifyFrame`: faces under 3% of the frame height are ignored. Two faces of similar size (second ≥ 40% of the first's area): `follow` their midpoint if they fit in 80% of a 9:16 crop, else `duo`. One small face (< 14% of the height) in the outer 30% of the width: `cam` (facecam). Otherwise `follow` the biggest face.
+  * `chooseSmartLayout`: frames without a face keep the previous layout. A change starts a new segment only if it holds for 2 samples (a single odd frame is noise), at the midpoint between the samples. `follow` segments within 10% of the width are one shot. The clip gets one stack (the more common of `cam`/`duo`; the other kind follows its biggest face): `cam` = 9:8 crop around the facecam (3x the face height, ≥ 20% of the frame) over a full-height 9:8 crop of the frame center; `duo` = left speaker over right speaker (≥ 40% of the frame each). No face in any sample, or a source already ≤ 9:16 → null → `blur_bg`. Detection errors are logged and also fall back; they never fail the render.
+  * Filter (`smartGraph`): `follow` only → `crop=<ih*9/16>:<ih>:<x expr>:0,scale=1080:1920` where `x` is a per-frame expression `if(lt(t\,4.25)\,594\,126)` (commas escaped for the filtergraph parser). `stack` only → `split`, two crops scaled to 1080x960, `vstack`. Both → the follow chain and the stack chain from a `split`, `overlay=0:0:enable=between(t\,a\,b)+...` during the stack segments (both chains run every frame, so such clips encode ~2x slower than `blur_bg`). The hook input starts at the hook, so its times are shifted by `-hookStart`. Captions (`ass=`) go after the final `vstack`/`overlay`. The server log prints the choice per clip, e.g. `[smart-crop] clip_7_….mp4: facecam over gameplay (9 shots)`.
+* **`blur_bg`:**
   ```text
   -filter_complex "[0:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,scale=1080:1920[bg];[0:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[v]" -map "[v]"
   ```

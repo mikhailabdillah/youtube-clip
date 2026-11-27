@@ -32,9 +32,10 @@ This document defines the formal release and verification criteria for **Project
 ## AC-4: Partial Download, 9:16 Video Rendering & File Naming
 * **AC-4.1 (Byte-Range Slicing):** `yt-dlp` uses `--download-sections *start-end` (stream copy, no re-encode) so network transfer is proportional to the clip duration rather than the full source video length. The final encode is frame-accurate: the cut lines up within one frame of a `--force-keyframes-at-cuts` reference (PSNR > 40 dB).
 * **AC-4.1a (Render Time):** Download time is roughly the clip length (YouTube caps single-stream speed near real time). Encoding a 40s `blur_bg` clip takes ≤ 15s in the Docker image on a 4-vCPU host.
-* **AC-4.2 (Output Specification):** Every rendered output file is a valid MP4 (`H.264` High profile, `yuv420p` video + `AAC` audio, `+faststart` moov atom) that plays in Chrome and Safari. `blur_bg`, `pad_black` and `center` outputs are exactly **`1080x1920`**; `original` keeps the source aspect ratio.
+* **AC-4.2 (Output Specification):** Every rendered output file is a valid MP4 (`H.264` High profile, `yuv420p` video + `AAC` audio, `+faststart` moov atom) that plays in Chrome and Safari. `smart`, `blur_bg`, `pad_black` and `center` outputs are exactly **`1080x1920`**; `original` keeps the source aspect ratio.
 * **AC-4.3 (Crop Modes):**
-  * `blur_bg` (default) overlays the full `16:9` frame centered over a blurred `1080x1920` background layer without distortion.
+  * `smart` (default) keeps the people in frame: a corner facecam renders as facecam (top 1080x960) over gameplay (bottom 1080x960); a single speaker gets a 9:16 crop centered on their face that moves with camera cuts; a slice with no detectable face renders exactly like `blur_bg`. A face-detection failure never fails the render.
+  * `blur_bg` overlays the full `16:9` frame centered over a blurred `1080x1920` background layer without distortion.
   * `pad_black` centers the full frame on a black `1080x1920` canvas.
   * `center` mode crops the horizontal center (`ih*(9/16):ih`) and scales cleanly to `1080x1920`.
   * `original` keeps the source dimensions (rounded to even numbers).

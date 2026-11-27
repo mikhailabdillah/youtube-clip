@@ -60,8 +60,9 @@ The metadata and segmentation engine (`backend/src/modules/detection/`) must eva
 ### FR-4: Bandwidth-Efficient Partial Download & 9:16 Rendering
 * **FR-4.1:** Download only the target `[clipStart, clipEnd]` time windows using `yt-dlp --download-sections` as a stream copy (no extra encode), preferring H.264 over plain HTTPS.
 * **FR-4.1a (Render Feedback):** The Web UI shows each clip's real stage (waiting for a slot / downloading / encoding / done), short one-line error messages, and a **Retry** button for a failed job or for only the clips that failed.
-* **FR-4.2:** Render browser-playable H.264 (`yuv420p`) / AAC MP4 files via `ffmpeg` supporting four selectable layout modes:
-  * `blur_bg` (default): Full `16:9` frame centered over a scaled, box-blurred `9:16` background copy (preserves gameplay HUDs and screen-share edges). `1080x1920`.
+* **FR-4.2:** Render browser-playable H.264 (`yuv420p`) / AAC MP4 files via `ffmpeg` supporting five selectable layout modes:
+  * `smart` (default, "Smart 9:16"): finds the people in the slice with a local face detector (no API key) and frames them. A small facecam near a side becomes a split screen (facecam on top, middle of the gameplay below); a podcast host gets a 9:16 crop that follows them across camera cuts; two speakers too far apart for one crop are stacked. No face anywhere falls back to `blur_bg`. `1080x1920`.
+  * `blur_bg`: Full `16:9` frame centered over a scaled, box-blurred `9:16` background copy (preserves gameplay HUDs and screen-share edges). `1080x1920`.
   * `pad_black`: Full frame centered on a black `1080x1920` canvas.
   * `center`: Hard center-crop (`16:9` $\rightarrow$ `9:16`) scaled with Lanczos filtering. `1080x1920`.
   * `original`: Source aspect ratio and resolution (no 9:16 canvas).

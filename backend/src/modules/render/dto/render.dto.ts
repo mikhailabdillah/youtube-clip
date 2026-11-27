@@ -10,7 +10,7 @@ import { validHook } from "../../analysis/moments.util.js";
 import { cleanPostCaption } from "../../analysis/post-caption.util.js";
 import { isValidVideoId } from "../../youtube/youtube-url.util.js";
 
-const CROP_MODES: CropMode[] = ["blur_bg", "pad_black", "original", "center"];
+const CROP_MODES: CropMode[] = ["smart", "blur_bg", "pad_black", "original", "center"];
 
 export interface RenderDto {
   videoId: string;
@@ -28,7 +28,7 @@ export interface ProcessDto {
 }
 
 export function parseCropMode(value: unknown): CropMode {
-  return CROP_MODES.includes(value as CropMode) ? (value as CropMode) : "blur_bg";
+  return CROP_MODES.includes(value as CropMode) ? (value as CropMode) : "smart";
 }
 
 /**

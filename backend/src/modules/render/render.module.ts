@@ -6,10 +6,11 @@ import type { LibraryModule } from "../library/library.module.js";
 import type { YoutubeModule } from "../youtube/youtube.module.js";
 import { RenderController } from "./render.controller.js";
 import { RenderService } from "./render.service.js";
+import { FaceDetectorService } from "./face-detector.service.js";
 import { VideoProcessorService } from "./video-processor.service.js";
 
 export class RenderModule {
-  readonly videoProcessorService = new VideoProcessorService();
+  readonly videoProcessorService = new VideoProcessorService(new FaceDetectorService());
   readonly renderService: RenderService;
   readonly controller: RenderController;
 

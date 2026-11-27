@@ -15,7 +15,7 @@ An automated, local-first YouTube engagement highlight extraction pipeline with 
   3. **Live chat replay velocity**: NDJSON stream-parsed into 10s buckets, SuperChats weighted 3×, `[1,2,1]` smoothing.
   4. Otherwise: `"The videos doesnt have metadata yet"`.
 - **Zero full-VOD downloads**: `yt-dlp --download-sections` fetches only the clip window. Audio-only slices are rejected, so every clip has a picture.
-- **Four layouts**: `blur_bg` (default), `pad_black`, `center` crop (all 1080×1920), or `original`. Output is H.264 `yuv420p` + AAC with `+faststart`, playable in every browser.
+- **Five layouts**: `smart` (default: finds the people with a local face detector; facecam over gameplay, or a crop that follows the speaker across camera cuts; `blur_bg` when nobody is on screen), `blur_bg`, `pad_black`, `center` crop (all 1080×1920), or `original`. Output is H.264 `yuv420p` + AAC with `+faststart`, playable in every browser.
 - **Filenames**: `clip_{N}_{chapter}_part-{N}_{YYYYMMDDHHmmss}.mp4`.
 - **Docker & Compose ready**: Node.js 22, ffmpeg (with libass), caption fonts, yt-dlp and deno.
 
@@ -102,6 +102,6 @@ pnpm typecheck
 | `MIN_GAP_SECONDS` | `60` | Minimum separation between adjacent hype peaks |
 | `PAD_BEFORE_SECONDS` | `15` | Seconds to include before the hype peak |
 | `PAD_AFTER_SECONDS` | `25` | Seconds to include after the hype peak |
-| `CROP_MODE` | `blur_bg` | `blur_bg`, `pad_black`, `center` or `original` (daemon; the Web UI picks per render) |
+| `CROP_MODE` | `smart` | `smart`, `blur_bg`, `pad_black`, `center` or `original` (daemon; the Web UI picks per render) |
 | `OUTPUT_DIR` | `./clips` | Directory for rendered vertical video clips |
 | `STATE_FILE` | `./data/poller-state.json` | Daemon state file |

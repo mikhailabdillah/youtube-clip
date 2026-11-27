@@ -41,7 +41,7 @@ System deps: `yt-dlp` (keep updated), `deno` (yt-dlp JS challenge solver), `ffmp
   - `detection`: `DetectionService.detectHypeClips` (tiers + 15m cache); `clip-builder.util.ts` (pure)
   - `library`: `meta.json` index, `GET/DELETE /api/clips`
   - `jobs`: in-memory jobs + SSE (`/api/jobs/:id[/stream]`)
-  - `render`: `VideoProcessorService` (yt-dlp slice + captions + ffmpeg, max 2 concurrent), `RenderService`, `/api/v1/clips/render`, `/api/process`
+  - `render`: `VideoProcessorService` (yt-dlp slice + captions + ffmpeg, max 2 concurrent), `FaceDetectorService` + `smart-crop.util.ts` (Smart 9:16: YuNet ONNX face detection → facecam/speaker layout timeline; model in `backend/models/`), `RenderService`, `/api/v1/clips/render`, `/api/process`
   - `captions`: `CaptionsService` (`.vtt` download, 15m cache), `caption-builder.util.ts` (VTT clean-up, rebasing, `.ass`, hex → ASS colors)
   - `analysis`: `/api/v1/videos/analyze`; `analysis.util.ts` (summaries, taxonomy, 0–100 scoring), `grounding.util.ts` (Knowledge Graph, `verifyGroundedClaims`, Gemini clamping), `ai-chapters.util.ts` (Gemini chapters for videos without any), `GeminiService` (optional: refinement, chapters, clip transcription)
   - `poller`: `PollerService` + `PollerStateRepository`

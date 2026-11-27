@@ -34,6 +34,7 @@ RUN pnpm install --frozen-lockfile
 # Sources
 COPY backend/tsconfig.json ./backend/
 COPY backend/src ./backend/src
+COPY backend/models ./backend/models
 COPY frontend/index.html frontend/vite.config.js ./frontend/
 COPY frontend/src ./frontend/src
 

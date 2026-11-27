@@ -18,7 +18,7 @@ function parseChannelIds(raw?: string): string[] {
     .filter(Boolean);
 }
 
-export type CropMode = "blur_bg" | "pad_black" | "original" | "center";
+export type CropMode = "smart" | "blur_bg" | "pad_black" | "original" | "center";
 
 export const config = {
   youtubeApiKey: process.env.YOUTUBE_API_KEY ?? "",
@@ -36,8 +36,8 @@ export const config = {
   padBeforeSeconds: Number(process.env.PAD_BEFORE_SECONDS ?? 15),
   padAfterSeconds: Number(process.env.PAD_AFTER_SECONDS ?? 25),
 
-  // Rendering settings - defaults to "blur_bg" (9:16 mobile canvas without cropping)
-  cropMode: ((process.env.CROP_MODE as CropMode) || "blur_bg") as CropMode,
+  // Rendering settings - defaults to "smart" (9:16 framed on the detected people; blur_bg when none)
+  cropMode: ((process.env.CROP_MODE as CropMode) || "smart") as CropMode,
 
   // Optional Gemini refinement of clip scores/summaries (Pass 2). Empty key = deterministic Pass 1 only.
   geminiApiKey: process.env.GEMINI_API_KEY ?? "",
