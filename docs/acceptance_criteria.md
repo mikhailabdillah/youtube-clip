@@ -72,6 +72,7 @@ This document defines the formal release and verification criteria for **Project
 * **AC-7.9 (Cut tail):** No speech-based cut ends before the last word: the end is at least 0.3s after it, unless the next sentence starts sooner.
 * **AC-7.7 (Auto domain):** A Sports/Gaming/Music category video stays in that domain even when its transcript mentions money; a podcast that talks about salaries is `podcast_talk`, not `finance`.
 * **AC-7.12 (Library cleanup):** Deleting one clip removes its MP4 and its library entry (the video disappears with its last clip); deleting a video removes its folder; Delete all empties the Saved Library but leaves non-video folders in `OUTPUT_DIR`. Cancelling the confirmation deletes nothing.
+* **AC-7.13 (Saved analyses):** Analyzing a video a second time with the same settings, also after a server restart and with another link form (`youtu.be/…`, bare ID), returns the first result without yt-dlp or Gemini calls and shows "Saved <date>". Clicking a Saved Library card shows that analysis next to the clips. Re-analyze fetches again and replaces the saved copy.
 * **AC-7.4 (Filename):** Covered by AC-4.4. *(v2.2 AC-2.4)*
 
 ---

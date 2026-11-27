@@ -33,6 +33,8 @@ export const config = {
   port: Number(process.env.PORT ?? 3000),
   stateFile: fromRoot(process.env.STATE_FILE ?? "data/poller-state.json"),
   outputDir: fromRoot(process.env.OUTPUT_DIR ?? "clips"),
+  // Saved analyses (one JSON per video), so a pasted link or a library video is not fetched again.
+  analysisDir: fromRoot(process.env.ANALYSIS_DIR ?? "data/analyses"),
   frontendDistDir: fromRoot("frontend/dist"),
   pollIntervalMs: Number(process.env.POLL_INTERVAL_MINUTES ?? 5) * 60 * 1000,
 

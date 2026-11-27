@@ -202,6 +202,7 @@ export interface AnalyzeResult extends Omit<DetectionResult, "context"> {
   scoredBy: "manual" | "gemini";
   chaptersBy: "creator" | "gemini" | null; // "gemini": generated because the video had none (§3.10)
   aiCaptions: boolean;                     // Gemini transcribes clips when the video has no subtitles (§3.10)
+  savedAt?: string;                        // ISO time; only when served from data/analyses/ (§3.9)
 }
 
 // Future AI hook (on hold): plug in transcript/audio analysis without touching the renderer.
@@ -334,7 +335,7 @@ Style: Default,<font>,<size>,<primary>,&H000000FF,<outline>,&H80000000,-1,0,0,0,
 * **Knowledge Graph:** chapters (index, title, bounds, keywords), top entities, every number in title/description/chapters/transcript (normalized to digits), and the full source vocabulary (used only for checking).
 * **`verifyGroundedClaims(text, kg)`:** every number and every ticker-like ALL-CAPS token (`$TSLA`, `BBCA`) in generated text must appear in the source. Ungrounded summaries/reasons fall back to Pass 1; the dropped claims are logged.
 * **Clamping:** clip edges are clamped to `[max(chapterStart, pass1Start - 15), min(chapterEnd, pass1End + 15)]`; scores are rounded and clamped to `0..100`; unknown ids are ignored. If nothing valid comes back, or the call fails, Pass 1 stands (`scoredBy: "manual"`).
-* Results are cached for 15 minutes per `videoId | cutDuration | domain`.
+* **Saved analyses:** every result with clips is written to `ANALYSIS_DIR/<videoId>.json` (default `data/analyses/`), one entry per `cutDuration | domain` with its `savedAt`. The next analyze of the same video and settings (any link form, after restarts too) is answered from that file before yt-dlp or Gemini run, with `savedAt` set on the result. `refresh: true` skips the file and overwrites the entry. Empty/failed results are not saved; a write error only logs. Saved entries never expire and are kept when clips are deleted.
 
 ### 3.10 Gemini Chapters & Auto-Captions (`gemini.service.ts`, `ai-chapters.util.ts`, `caption-builder.util.ts`)
 * **Chapters (`generateChapters`):** only when detection found no creator chapters, Gemini is enabled and the duration is known. With subtitles, the prompt is the transcript in ~15s lines prefixed `[HH:MM:SS]` (capped at 400k chars); without, Gemini reads the public YouTube URL (`fileData`, `videoMetadata.fps = 0.2`, `MEDIA_RESOLUTION_LOW`, ~45 tokens/s). It asks for about one chapter per 5 minutes (2–40) as `{start "HH:MM:SS", title, summary}`. Timeouts: 120s (transcript) / 300s (video).
@@ -344,7 +345,7 @@ Style: Default,<font>,<size>,<primary>,&H000000FF,<outline>,&H80000000,-1,0,0,0,
 ### 3.5 Web API & Input Validation
 | Endpoint | Purpose |
 | :--- | :--- |
-| `POST /api/v1/videos/analyze` `{url, cutDurationSeconds, domainOverride}` | Detection + summaries + scores (`AnalyzeResult`). `cutDurationSeconds`: seconds, or `null` / `"full"` for Full Chapter (missing → the domain's `partSeconds`, else 40; the Web UI no longer sends it). Errors come back as `200` with `source: "none"` and `message`. |
+| `POST /api/v1/videos/analyze` `{url, cutDurationSeconds, domainOverride, refresh}` | Detection + summaries + scores (`AnalyzeResult`), from the saved analysis when there is one (`refresh: true` fetches again). `cutDurationSeconds`: seconds, or `null` / `"full"` for Full Chapter (missing → the domain's `partSeconds`, else 40; the Web UI no longer sends it). Errors come back as `200` with `source: "none"` and `message`. |
 | `POST /api/v1/clips/render` `{videoId, title?, clips, cropMode, captionStyle}` | Starts a render job, returns `{jobId}`. `captionStyle` missing → defaults (captions on). Clips may carry only `label`; the chapter name for the filename is taken from it. |
 | `GET /api/jobs/:jobId/stream` | SSE progress (`initial`, `progress`, `completed`, `error`). |
 | `GET /api/jobs/:jobId` | Poll job state. |

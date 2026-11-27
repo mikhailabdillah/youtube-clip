@@ -52,6 +52,7 @@ export interface AnalyzeResult extends Omit<DetectionResult, "context"> {
   scoredBy: "manual" | "gemini";
   chaptersBy: "creator" | "gemini" | null; // "gemini" = generated because the video had none (FR-7.5)
   aiCaptions: boolean; // Gemini transcribes clips whose video has no subtitles (FR-6.5)
+  savedAt?: string; // ISO time the result was first saved; set only when served from data/analyses/
 }
 
 /** Structured output requested from Gemini (Pass 2). Everything is re-validated before use. */

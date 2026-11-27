@@ -39,6 +39,8 @@ const previewEmptyState = document.getElementById("preview-empty-state");
 const analysisBody = document.getElementById("analysis-body");
 const domainSelect = document.getElementById("domain-select");
 const scoredByBadge = document.getElementById("scored-by-badge");
+const savedBadge = document.getElementById("saved-badge");
+const reanalyzeBtn = document.getElementById("reanalyze-btn");
 const videoSummaryEl = document.getElementById("video-summary");
 const chapterSummariesDetails = document.getElementById("chapter-summaries-details");
 const chapterSummariesCount = document.getElementById("chapter-summaries-count");
@@ -289,9 +291,14 @@ function handleUrlInput() {
   }, 300);
 }
 
-// Fetch metadata inspection
-async function inspectUrl(url) {
+reanalyzeBtn.addEventListener("click", () => {
+  if (urlInput.value.trim()) inspectUrl(urlInput.value.trim(), { refresh: true });
+});
+
+// Fetch metadata inspection. The server answers from its saved analysis when this link was analyzed before.
+async function inspectUrl(url, { refresh = false } = {}) {
   inputSpinner.hidden = false;
+  if (activeAbortController) activeAbortController.abort(); // a newer request wins
   activeAbortController = new AbortController();
 
   try {
@@ -301,6 +308,7 @@ async function inspectUrl(url) {
       body: JSON.stringify({
         url,
         domainOverride: selectedDomainOverride,
+        refresh,
       }),
       signal: activeAbortController.signal,
     });
@@ -346,6 +354,9 @@ function renderPreview(data) {
 
   previewSourceBadge.textContent = badgeText;
   previewSourceBadge.className = badgeClass;
+  savedBadge.hidden = !data.savedAt;
+  if (data.savedAt) savedBadge.textContent = `Saved ${new Date(data.savedAt).toLocaleString()}`;
+  reanalyzeBtn.hidden = !data.videoId;
 
   // Empty State Check
   if (data.source === "none" || !data.clips || data.clips.length === 0) {
@@ -822,6 +833,12 @@ async function loadSavedVideos() {
 
       card.addEventListener("click", () => {
         renderResults(vid);
+        // Also reopen its analysis (served from the saved copy) so more clips can be rendered.
+        urlInput.value = vid.videoUrl;
+        clearInputBtn.hidden = false;
+        selectedDomainOverride = null;
+        if (debounceTimer) clearTimeout(debounceTimer);
+        inspectUrl(vid.videoUrl);
       });
       card.querySelector(".history-delete-btn").addEventListener("click", async (e) => {
         e.stopPropagation(); // not "open this video"
