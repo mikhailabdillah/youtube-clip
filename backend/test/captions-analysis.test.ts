@@ -908,16 +908,22 @@ test("TC-33: hook headline = post caption without hashtags, over a dark gradient
   assert.deepStrictEqual(wrapWords("AB CD EF", 5), ["AB CD", "EF"]);
   const ass = buildHookTitleAss(text, 11);
   const dialogue = ass.split("\n").filter((l) => l.startsWith("Dialogue:"));
-  assert.strictEqual(dialogue.length, 3, "two gradient layers + the headline");
-  assert.ok(dialogue.every((l) => l.includes(",0:00:11.00,")), "shown for the whole hook");
-  const lines = dialogue[2].split(",,").pop()!.replace(/^\{[^}]*\}/, "").split("\\N");
-  assert.ok(lines.length >= 3 && lines.length <= 6);
+  assert.strictEqual(dialogue.length, 4, "gradient over the video's bottom edge, dark text area, gold glow, headline");
+  assert.ok(dialogue.every((l) => l.includes(",0:00:00.00,0:00:11.00,")), "shown from the first frame to the end of the hook");
+  assert.ok(!ass.includes("\\fad"), "no fade-in: frame 1 (the cover) shows the headline");
+  assert.ok(dialogue[2].includes("\\c&H003A4D&"), "warm gold glow at the bottom");
+  // The headline starts just over the bottom edge of the hook video (80% of the height) and fits in the frame.
+  const pos = /\\an8\\pos\(540,(\d+)\)/.exec(dialogue[3]);
+  assert.ok(pos && Number(pos[1]) > 1920 * 0.7 && Number(pos[1]) < 1920 * 0.8);
+  const lines = dialogue[3].split(",,").pop()!.replace(/^\{[^}]*\}/, "").split("\\N");
+  assert.ok(lines.length >= 3 && lines.length <= 5);
   // The second-to-last line is yellow, like the reference ("HARUS PAKE PAYLATER!!" above "TERNYATA INI ALASANNYA..").
   assert.ok(lines[lines.length - 2].startsWith("{\\c&H00D4FF&}") && !lines[lines.length - 1].includes("D4FF"));
 
   // Only the hook chain gets the headline; the clip chain keeps just the captions.
   const graph = buildVideoFilterArgs("blur_bg", "c.ass", { start: 20, end: 31, input: "raw.mp4", frame: { width: 1920, height: 1080 }, transition: "blackout", titleAss: "c_hook.ass" })[7];
-  assert.ok(graph.includes(",ass=c.ass,setpts=PTS-STARTPTS,setsar=1,ass=c_hook.ass,fade=t=out"));
+  // The hook video keeps the top 80% (1536px, cut from y=96) and the rest is black for the headline.
+  assert.ok(graph.includes(",setpts=PTS+20/TB,crop=1080:1536:0:96,pad=1080:1920:0:0:black,ass=c.ass,setpts=PTS-STARTPTS,setsar=1,ass=c_hook.ass,fade=t=out"));
   assert.strictEqual(graph.split("c_hook.ass").length - 1, 1);
   // With its own captions file (raised above the headline), the hook uses it and the clip keeps c.ass.
   const raised = buildVideoFilterArgs("center", "c.ass", { start: 20, end: 31, input: "raw.mp4", frame: { width: 1920, height: 1080 }, titleAss: "c_hook.ass", captionsAss: "c_hookcap.ass" })[7];

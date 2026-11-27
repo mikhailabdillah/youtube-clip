@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { config, getYtDlpAntiBlockArgs, type CropMode } from "../../common/config/config.js";
 import { execFileAsync } from "../../common/utils/exec.util.js";
 import { formatSeconds } from "../../common/utils/time.util.js";
-import { buildClipAssFile, buildHookTitleAss, hookTitleText, sliceCuesForClip } from "../captions/caption-builder.util.js";
+import { buildClipAssFile, buildHookTitleAss, HOOK_VIDEO_SHARE, hookTitleText, sliceCuesForClip } from "../captions/caption-builder.util.js";
 import type { CaptionCue, CaptionStyleOptions } from "../captions/captions.types.js";
 import type { ClipCandidate } from "../detection/detection.types.js";
 import type { FaceDetectorService } from "./face-detector.service.js";
@@ -20,8 +20,8 @@ export interface ClipCaptions {
 }
 
 /** Slice download (yt-dlp) + encode (ffmpeg). One instance per process so the render cap is global. */
-/** Hook captions' bottom margin (of 1920): just above the hook headline, which is centered at 72%. */
-const HOOK_CAPTION_MARGIN = 900;
+/** Hook captions' bottom margin (of 1920): just above the headline, which starts at the hook video's bottom edge. */
+const HOOK_CAPTION_MARGIN = Math.round(1920 * (1 - HOOK_VIDEO_SHARE)) + 110;
 
 export class VideoProcessorService {
   // Global cap on concurrent download+encode jobs across all web/poller callers (AC-5.4).

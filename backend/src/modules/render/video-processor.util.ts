@@ -1,4 +1,5 @@
 import type { CropMode } from "../../common/config/config.js";
+import { HOOK_VIDEO_SHARE } from "../captions/caption-builder.util.js";
 import type { ClipCandidate, HookTransition } from "../detection/detection.types.js";
 import type { SmartLayout } from "./smart-crop.util.js";
 
@@ -72,7 +73,11 @@ export function buildVideoFilterArgs(
   // Input 1 starts at `hook.start`: shift it back so the clip-relative captions line up, then reset to 0.
   const title = hook.titleAss ? `,ass=${hook.titleAss}` : "";
   const hookCaptions = hook.captionsAss ? `,ass=${hook.captionsAss}` : captions;
-  const hookTail = `,setpts=PTS+${hook.start}/TB${hookCaptions},setpts=PTS-STARTPTS,setsar=1${title}`;
+  // With a headline, the hook's video keeps the top HOOK_VIDEO_SHARE of the 9:16 frame (cut 1/4 above, 3/4
+  // below, so the follow band stays whole) and the rest is black for the text, like the reference.
+  const videoH = even(1920 * HOOK_VIDEO_SHARE);
+  const reframe = hook.titleAss && cropMode !== "original" ? `,crop=1080:${videoH}:0:${even((1920 - videoH) / 4)},pad=1080:1920:0:0:black` : "";
+  const hookTail = `,setpts=PTS+${hook.start}/TB${reframe}${hookCaptions},setpts=PTS-STARTPTS,setsar=1${title}`;
   const clipTail = `${captions},setpts=PTS-STARTPTS,setsar=1`;
   const len = hook.end - hook.start;
   const graph = (
