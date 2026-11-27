@@ -38,8 +38,8 @@ export type Layout = Exclude<CropMode, "smart"> | SmartLayout;
  *
  * `hook` (seconds from the clip start, needs an audio stream): that range is played first as a preview,
  * then the whole clip, joined by `hook.transition`: "bars" = a TV color-bars card with a 1 kHz beep
- * (HOOK_TRANSITION_SECONDS, adds 0.5s); "light_leak" = the hook's last LEAK_IN_SECONDS fade into a warm
- * flash that fades off the clip's first LEAK_OUT_SECONDS (adds no time), with short audio fades. The hook
+ * (HOOK_TRANSITION_SECONDS, adds 0.5s); "blackout" = the hook fades to black over BLACKOUT_OUT_SECONDS,
+ * BLACKOUT_HOLD_SECONDS of black and silence, then the clip fades in over BLACKOUT_IN_SECONDS (audio 0.15s). The hook
  * is read as a second input (`-ss start -t len -i <input>`, the same raw file) with the same layout and
  * captions: splitting one stream instead made ffmpeg 5.1 queue every frame before the hook in memory
  * (~4 GB for 23s of 1080x1920 at 60 fps) and the Docker render got killed. `frame` is the source size
@@ -65,20 +65,17 @@ export function buildVideoFilterArgs(
   const hookTail = `,setpts=PTS+${hook.start}/TB${captions},setpts=PTS-STARTPTS,setsar=1`;
   const clipTail = `${captions},setpts=PTS-STARTPTS,setsar=1`;
   const len = hook.end - hook.start;
-  const leak = (seconds: number, fade: string) =>
-    `color=c=${LEAK_COLOR}:s=${size}:r=30:d=${seconds},format=rgba,${fade}`;
   const graph = (
-    hook.transition === "light_leak"
+    hook.transition === "blackout"
       ? [
-          layoutGraph(cropMode, 1, hookTail, "hv0", hook.start),
-          `${leak(len, `fade=t=in:st=${Math.max(0, len - LEAK_IN_SECONDS)}:d=${LEAK_IN_SECONDS}:alpha=1`)}[lk1]`,
-          "[hv0][lk1]overlay=shortest=1[hv]",
-          layoutGraph(cropMode, 0, clipTail, "vm0"),
-          `${leak(LEAK_OUT_SECONDS, `fade=t=out:st=0:d=${LEAK_OUT_SECONDS}:alpha=1`)}[lk2]`,
-          "[vm0][lk2]overlay=eof_action=pass[vm]",
-          `[1:a:0]asetpts=PTS-STARTPTS,${audioFormat},afade=t=out:st=${Math.max(0, len - 0.15)}:d=0.15[ha]`,
+          // Dip to black: hook fades out, a moment of black and silence, the clip fades in.
+          layoutGraph(cropMode, 1, `${hookTail},fade=t=out:st=${Math.max(0, len - BLACKOUT_OUT_SECONDS)}:d=${BLACKOUT_OUT_SECONDS}`, "hv", hook.start),
+          `color=c=black:s=${size}:r=30:d=${BLACKOUT_HOLD_SECONDS},setsar=1[blk]`,
+          layoutGraph(cropMode, 0, `${clipTail},fade=t=in:st=0:d=${BLACKOUT_IN_SECONDS}`, "vm"),
+          `[1:a:0]asetpts=PTS-STARTPTS,${audioFormat},afade=t=out:st=${Math.max(0, len - BLACKOUT_OUT_SECONDS)}:d=${BLACKOUT_OUT_SECONDS}[ha]`,
+          `anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=${BLACKOUT_HOLD_SECONDS},${audioFormat}[sil]`,
           `[0:a:0]asetpts=PTS-STARTPTS,${audioFormat},afade=t=in:d=0.15[am]`,
-          "[hv][ha][vm][am]concat=n=2:v=1:a=1[vo][ao]",
+          "[hv][ha][blk][sil][vm][am]concat=n=3:v=1:a=1[vo][ao]",
         ]
       : [
           layoutGraph(cropMode, 1, hookTail, "hv", hook.start),
@@ -103,10 +100,10 @@ export function buildVideoFilterArgs(
 /** Color-bars card between the hook and the clip, like a TV channel switch. */
 export const HOOK_TRANSITION_SECONDS = 0.5;
 
-/** Light leak (talk/entertainment, after a reference short): warm peach flash, in over 0.3s, out over 0.35s. */
-export const LEAK_IN_SECONDS = 0.3;
-export const LEAK_OUT_SECONDS = 0.35;
-const LEAK_COLOR = "0xffd2a0";
+/** Blackout (finance/talk/entertainment): hook fades to black, holds, the clip fades in. Adds the hold. */
+export const BLACKOUT_OUT_SECONDS = 0.25;
+export const BLACKOUT_HOLD_SECONDS = 0.2;
+export const BLACKOUT_IN_SECONDS = 0.3;
 
 const isGraph = (layout: Layout) => layout === "blur_bg" || typeof layout === "object";
 

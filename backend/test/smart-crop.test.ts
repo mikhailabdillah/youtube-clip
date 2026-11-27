@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import test from "node:test";
-import { chooseSmartLayout, classifyFrame, decodeYunet, type Box, type SmartLayout } from "../src/modules/render/smart-crop.util.js";
+import { chooseSmartLayout, classifyFrame, decodeYunet, flatnessOf, panelEdge, sharpnessIn, type Box, type SmartLayout } from "../src/modules/render/smart-crop.util.js";
 import { buildVideoFilterArgs } from "../src/modules/render/video-processor.util.js";
 
 const face = (x: number, y: number, w: number, h: number): Box => ({ x, y, w, h, score: 0.9 });
@@ -106,4 +106,42 @@ test("smart layouts in the ffmpeg args", () => {
   const hook = buildVideoFilterArgs(mixed, undefined, { start: 2, end: 6, input: "raw.mp4", frame: { width: W, height: H } })[7];
   assert.ok(hook.includes("[1:v]split=2[sf1][ss1]") && hook.includes("if(lt(t\\,7)\\,100\\,500)"));
   assert.ok(hook.includes("[fo1][so1]overlay=0:0:enable=between(t\\,2\\,7),setpts=PTS+2/TB"));
+});
+
+test("smart crop: out-of-focus background faces are not a second speaker (real numbers from 7tsAnroKzrM)", () => {
+  // Speaker sharpness ~400, blurred audience ~8: before, a blurred audience face became the bottom of a stack.
+  const speaker = { ...face(800, 250, 170, 280), sharpness: 409 };
+  const audience = { ...face(1500, 400, 120, 195), sharpness: 10 };
+  assert.deepStrictEqual(classifyFrame([speaker, audience], W, H), { kind: "follow", cx: 885 });
+  // Two sharp speakers far apart are still a duo.
+  assert.strictEqual(classifyFrame([speaker, { ...audience, sharpness: 300 }], W, H)?.kind, "duo");
+});
+
+test("smart crop: a speaker beside a whiteboard/screen panel -> speaker on top, panel below, split at the panel edge", () => {
+  // Speaker at the left edge (cx ~0.13, h ~0.23), the rest a flat whiteboard (92-95% flat blocks).
+  const speaker = { ...face(180, 300, 150, 250), sharpness: 300 };
+  const columns = Array.from({ length: 80 }, (_, i) => (i < 20 ? 0.4 : 0.95)); // 24 source px per band: edge at 480
+  const flat = { left: 0.55, mid: 0.92, right: 0.95, columns, bandPx: 24 };
+  assert.deepStrictEqual(classifyFrame([speaker], W, H, flat), { kind: "cam", face: speaker, panel: true });
+  assert.strictEqual(classifyFrame([speaker], W, H, { left: 0.55, mid: 0.56, right: 0.56 })?.kind, "follow", "a normal shot is not a panel");
+  assert.strictEqual(panelEdge(speaker, flat, W), 480);
+
+  const layout = chooseSmartLayout([[speaker], [speaker], [speaker]], 2, W, H, [flat, flat, flat])!;
+  assert.match(layout.reason, /speaker over screen panel/);
+  const { top, bottom } = layout.stack!;
+  assert.ok(top.x >= 0 && top.x + top.w <= 480, "the speaker crop stays left of the panel edge");
+  assert.ok(Math.abs(top.w / top.h - 9 / 8) < 0.02);
+  assert.ok(bottom.x >= 480 && bottom.x + bottom.w <= W, "the panel crop stays right of it");
+});
+
+test("smart crop measurements: Laplacian sharpness and flat-block share", () => {
+  const size = 64;
+  const flatGray = new Float32Array(size * size).fill(200);
+  const checker = Float32Array.from({ length: size * size }, (_, i) => ((i % size) + Math.floor(i / size)) % 2 ? 255 : 0);
+  const box = { x: 8, y: 8, w: 32, h: 32 };
+  assert.strictEqual(sharpnessIn(flatGray, size, box), 0);
+  assert.ok(sharpnessIn(checker, size, box) > 1000);
+  const f = flatnessOf(flatGray, size, 48, 48);
+  assert.deepStrictEqual([f.left, f.mid, f.right, f.columns?.length], [1, 1, 1, 6]);
+  assert.strictEqual(flatnessOf(checker, size, 48, 48).mid, 0);
 });

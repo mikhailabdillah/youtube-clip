@@ -62,6 +62,14 @@ export interface GeminiRefinement {
   clips?: Array<{ id: number; clipScore: number; clipStart: number; clipEnd: number; reason: string; caption?: string; hookStart?: number; hookEnd?: number }>;
 }
 
+/** One answer of GeminiService.captionClips (untrusted: see applyClipCaptions). */
+export interface GeminiClipCaption {
+  id: number;
+  caption?: unknown;
+  hookStart?: unknown;
+  hookEnd?: unknown;
+}
+
 /** Per-video facts that Gemini output is checked against (verifyGroundedClaims). */
 export interface KnowledgeGraph {
   video: { title: string; domain: Domain; subTopic: string };

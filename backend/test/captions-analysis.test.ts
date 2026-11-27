@@ -18,7 +18,7 @@ import { buildMomentClips, fitMoment, sanitizeAiMoments, validHook } from "../sr
 import { parseRenderDto } from "../src/modules/render/dto/render.dto.js";
 import { buildPostCaption, cleanPostCaption } from "../src/modules/analysis/post-caption.util.js";
 import { buildSentences, cutAfter, splitAtThoughts } from "../src/modules/analysis/conversation.util.js";
-import { applyRefinement, buildKnowledgeGraph, verifyGroundedClaims } from "../src/modules/analysis/grounding.util.js";
+import { applyClipCaptions, applyRefinement, buildKnowledgeGraph, verifyGroundedClaims } from "../src/modules/analysis/grounding.util.js";
 import {
   buildClipAssFile,
   cleanCues,
@@ -434,7 +434,7 @@ test("TC-22: Gemini chapters are sanitized: valid times only, sorted, >= 30s apa
 });
 
 /** Detection with no creator chapters (heatmap tier), Gemini faked. */
-function fakeAnalysis(aiChapters: unknown, ai: { domain?: string | null; moments?: unknown } = {}) {
+function fakeAnalysis(aiChapters: unknown, ai: { domain?: string | null; moments?: unknown; captions?: unknown } = {}) {
   const detection = {
     videoId: "abcdefghijk",
     title: "Stream",
@@ -453,6 +453,7 @@ function fakeAnalysis(aiChapters: unknown, ai: { domain?: string | null; moments
     findMoments: async () => (calls.push("moments"), ai.moments ?? null),
     generateChapters: async () => (calls.push("chapters"), aiChapters),
     refine: async () => (calls.push("refine"), null),
+    captionClips: async () => (calls.push("captions"), ai.captions ?? null),
   };
   const service = new AnalysisService(
     { detectHypeClips: async () => detection } as any,
@@ -789,7 +790,7 @@ test("TC-29: every clip gets a ready-to-post caption (Gemini's when grounded, el
   assert.ok(!("postCaption" in dto.clips[1]));
 });
 
-test("TC-30: talk/entertainment parts run 1-2 minutes and open with their strongest seconds (light leak)", async () => {
+test("TC-31: talk/entertainment parts run 1-2 minutes and open with their strongest seconds (dip to black)", async () => {
   // No cutDurationSeconds in the request -> the domain's default part length.
   assert.strictEqual(parseAnalyzeDto({ url: "x" }).cutDuration, undefined);
 
@@ -812,7 +813,7 @@ test("TC-30: talk/entertainment parts run 1-2 minutes and open with their strong
   );
   assert.strictEqual(pickTalkHook(clip, [], [], []), null);
 
-  // Pass 1 in a hook domain marks every part with a hook and the light-leak transition.
+  // Pass 1 in a hook domain marks every part with a hook and the blackout transition.
   const pass1 = buildPass1Analysis({
     title: "Ngobrol paylater",
     duration: 190,
@@ -823,10 +824,10 @@ test("TC-30: talk/entertainment parts run 1-2 minutes and open with their strong
     cutDuration: 80,
     topN: 1,
   });
-  assert.ok(pass1.clips.every((c) => c.hookTransition === "light_leak" && c.hookStart !== undefined));
+  assert.ok(pass1.clips.every((c) => c.hookTransition === "blackout" && c.hookStart !== undefined));
   // Finance, podcast/talk and entertainment get these; news, education, tech keep 40s parts without hooks.
   assert.deepStrictEqual(
-    Object.entries(DOMAIN_RUBRICS).filter(([, r]) => r.hook === "light_leak").map(([d, r]) => [d, r.partSeconds]),
+    Object.entries(DOMAIN_RUBRICS).filter(([, r]) => r.hook === "blackout").map(([d, r]) => [d, r.partSeconds]),
     [["finance", 80], ["podcast_talk", 80], ["entertainment", 80]]
   );
 
@@ -836,20 +837,64 @@ test("TC-30: talk/entertainment parts run 1-2 minutes and open with their strong
   assert.strictEqual(result.taxonomy?.domain, "podcast_talk");
   assert.deepStrictEqual(result.clips.map((c) => [c.clipStart, c.clipEnd]), [[270, 350]]);
 
-  // Render: light leak = hook tail fades into a warm flash, the clip fades out of it, no extra segment.
-  const args = buildVideoFilterArgs("blur_bg", undefined, { start: 20, end: 29, input: "raw.mp4", frame: { width: 1920, height: 1080 }, transition: "light_leak" });
+  // Render: blackout = the hook fades to black, 0.2s of black and silence, the clip fades in.
+  const args = buildVideoFilterArgs("blur_bg", undefined, { start: 20, end: 29, input: "raw.mp4", frame: { width: 1920, height: 1080 }, transition: "blackout" });
   const graph = args[7];
-  assert.ok(graph.includes("color=c=0xffd2a0:s=1080x1920:r=30:d=9,format=rgba,fade=t=in:st=8.7:d=0.3:alpha=1[lk1]"));
-  assert.ok(graph.includes("[hv0][lk1]overlay=shortest=1[hv]") && graph.includes("[vm0][lk2]overlay=eof_action=pass[vm]"));
-  assert.ok(graph.endsWith("[hv][ha][vm][am]concat=n=2:v=1:a=1[vo][ao]") && !graph.includes("smptehdbars"));
+  assert.ok(graph.includes(",setsar=1,fade=t=out:st=8.75:d=0.25[hv]"));
+  assert.ok(graph.includes("color=c=black:s=1080x1920:r=30:d=0.2,setsar=1[blk]"));
+  assert.ok(graph.includes(",setsar=1,fade=t=in:st=0:d=0.3[vm]"));
+  assert.ok(graph.includes("anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=0.2"));
+  assert.ok(graph.endsWith("[hv][ha][blk][sil][vm][am]concat=n=3:v=1:a=1[vo][ao]") && !graph.includes("smptehdbars"));
   // The transition is allowlisted at the render boundary (it picks a filter-graph branch).
   const dto = parseRenderDto({
     videoId: "abcdefghijk",
     clips: [
-      { rank: 1, clipStart: 100, clipEnd: 190, hookStart: 120, hookEnd: 129, hookTransition: "light_leak" },
+      { rank: 1, clipStart: 100, clipEnd: 190, hookStart: 120, hookEnd: 129, hookTransition: "blackout" },
       { rank: 2, clipStart: 100, clipEnd: 190, hookStart: 120, hookEnd: 129, hookTransition: "x;rm" },
-      { rank: 3, clipStart: 100, clipEnd: 190, hookTransition: "light_leak" },
+      { rank: 3, clipStart: 100, clipEnd: 190, hookTransition: "blackout" },
     ],
   });
-  assert.deepStrictEqual(dto.clips.map((c) => c.hookTransition), ["light_leak", undefined, undefined]);
+  assert.deepStrictEqual(dto.clips.map((c) => c.hookTransition), ["blackout", undefined, undefined]);
+});
+
+test("TC-32: every recommended clip gets Gemini's caption and hook, checked like other Gemini text", async () => {
+  // Refinement failed: one follow-up request captions the recommended clips.
+  const { service, calls } = fakeAnalysis(null, {
+    domain: "podcast_talk",
+    captions: [{ id: 0, caption: "Gaji gede tapi tabungan nol? #keuangan #shorts" }, { id: 7, caption: "unknown id" }],
+  });
+  const result = await service.analyze({ url: "https://www.youtube.com/watch?v=abcdefghijk", domainOverride: null });
+  assert.ok(calls.includes("refine") && calls.includes("captions"));
+  assert.strictEqual(result.recommendedClips[0].postCaption, "Gaji gede tapi tabungan nol? #keuangan #shorts");
+
+  // The answers are untrusted: ungrounded numbers drop the caption; hooks only inside the clip, only with a transition.
+  const kg = buildKnowledgeGraph({
+    title: "Ngobrol gaji",
+    description: "",
+    taxonomy: { domain: "podcast_talk", subTopic: "", overridden: false },
+    chapters: [],
+    chapterKeywords: [],
+    cues: [{ start: 0, end: 1, text: "gaji 15 juta" }],
+  });
+  const base = { ...buildClipsFromChapters([{ start_time: 100, end_time: 190, title: "Gaji" }], 190, 90)[0], postCaption: "fallback #shorts" };
+  const clips = [
+    { ...base, hookTransition: "blackout" as const, hookStart: 110, hookEnd: 118 },
+    { ...base, hookTransition: "blackout" as const },
+    { ...base },
+  ];
+  const applied = applyClipCaptions(
+    clips,
+    [
+      { id: 0, caption: "Gaji 15 juta habis ke mana?\n#shorts", hookStart: 150, hookEnd: 161.5 },
+      { id: 1, caption: "Untung 9000% #shorts", hookStart: 20, hookEnd: 30 },
+      { id: 2, caption: "Gaji 15 juta #shorts", hookStart: 150, hookEnd: 160 },
+    ],
+    kg
+  );
+  assert.deepStrictEqual(applied.clips.map((c) => [c.postCaption, c.hookStart, c.hookEnd]), [
+    ["Gaji 15 juta habis ke mana? #shorts", 150, 162],
+    ["fallback #shorts", undefined, undefined],
+    ["Gaji 15 juta #shorts", undefined, undefined],
+  ]);
+  assert.ok(applied.rejected.includes("9000"));
 });
