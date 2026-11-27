@@ -39,7 +39,7 @@ export type Layout = Exclude<CropMode, "smart"> | SmartLayout;
  * `hook` (seconds from the clip start, needs an audio stream): that range is played first as a preview,
  * then the whole clip, joined by `hook.transition`: "bars" = a TV color-bars card with a 1 kHz beep
  * (HOOK_TRANSITION_SECONDS, adds 0.5s); "blackout" = the hook fades to black over BLACKOUT_OUT_SECONDS,
- * BLACKOUT_HOLD_SECONDS of black and silence, then the clip fades in over BLACKOUT_IN_SECONDS (audio 0.15s). The hook
+ * BLACKOUT_HOLD_SECONDS of black with a camera-shutter click, then the clip fades in over BLACKOUT_IN_SECONDS (audio 0.15s). The hook
  * is read as a second input (`-ss start -t len -i <input>`, the same raw file) with the same layout and
  * captions: splitting one stream instead made ffmpeg 5.1 queue every frame before the hook in memory
  * (~4 GB for 23s of 1080x1920 at 60 fps) and the Docker render got killed. `frame` is the source size
@@ -48,7 +48,15 @@ export type Layout = Exclude<CropMode, "smart"> | SmartLayout;
 export function buildVideoFilterArgs(
   cropMode: Layout,
   assFileName?: string,
-  hook?: { start: number; end: number; input: string; frame: { width: number; height: number }; transition?: HookTransition }
+  hook?: {
+    start: number;
+    end: number;
+    input: string;
+    frame: { width: number; height: number };
+    transition?: HookTransition;
+    titleAss?: string; // Headline .ass (relative, like assFileName), burned into the hook only
+    captionsAss?: string; // The hook's own captions file (placed above the headline); default assFileName
+  }
 ): string[] {
   const captions = assFileName ? `,ass=${assFileName}` : "";
   if (!hook) {
@@ -62,7 +70,9 @@ export function buildVideoFilterArgs(
   // One sample rate/layout for all three audio segments, so concat never has to guess.
   const audioFormat = "aformat=sample_rates=48000:channel_layouts=stereo";
   // Input 1 starts at `hook.start`: shift it back so the clip-relative captions line up, then reset to 0.
-  const hookTail = `,setpts=PTS+${hook.start}/TB${captions},setpts=PTS-STARTPTS,setsar=1`;
+  const title = hook.titleAss ? `,ass=${hook.titleAss}` : "";
+  const hookCaptions = hook.captionsAss ? `,ass=${hook.captionsAss}` : captions;
+  const hookTail = `,setpts=PTS+${hook.start}/TB${hookCaptions},setpts=PTS-STARTPTS,setsar=1${title}`;
   const clipTail = `${captions},setpts=PTS-STARTPTS,setsar=1`;
   const len = hook.end - hook.start;
   const graph = (
@@ -73,7 +83,7 @@ export function buildVideoFilterArgs(
           `color=c=black:s=${size}:r=30:d=${BLACKOUT_HOLD_SECONDS},setsar=1[blk]`,
           layoutGraph(cropMode, 0, `${clipTail},fade=t=in:st=0:d=${BLACKOUT_IN_SECONDS}`, "vm"),
           `[1:a:0]asetpts=PTS-STARTPTS,${audioFormat},afade=t=out:st=${Math.max(0, len - BLACKOUT_OUT_SECONDS)}:d=${BLACKOUT_OUT_SECONDS}[ha]`,
-          `anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=${BLACKOUT_HOLD_SECONDS},${audioFormat}[sil]`,
+          `${SHUTTER_CLICK}:d=${BLACKOUT_HOLD_SECONDS},highpass=f=1500,${audioFormat}[sil]`,
           `[0:a:0]asetpts=PTS-STARTPTS,${audioFormat},afade=t=in:d=0.15[am]`,
           "[hv][ha][blk][sil][vm][am]concat=n=3:v=1:a=1[vo][ao]",
         ]
@@ -104,6 +114,12 @@ export const HOOK_TRANSITION_SECONDS = 0.5;
 export const BLACKOUT_OUT_SECONDS = 0.25;
 export const BLACKOUT_HOLD_SECONDS = 0.2;
 export const BLACKOUT_IN_SECONDS = 0.3;
+/**
+ * Camera-shutter "click-clack" played during the black hold: two decaying white-noise bursts 60ms apart
+ * (generated, no sound file). Commas inside the expression are escaped for the filtergraph parser.
+ */
+const SHUTTER_CLICK =
+  "aevalsrc=exprs='0.8*(2*random(0)-1)*(exp(-t*350)+0.6*exp(-(t-0.06)*450)*gte(t\\,0.06))':s=48000";
 
 const isGraph = (layout: Layout) => layout === "blur_bg" || typeof layout === "object";
 
@@ -137,7 +153,8 @@ function layoutGraph(cropMode: Layout, i: number, tail: string, out: string, t0 
 }
 
 /**
- * Smart 9:16 timeline: `follow` = 9:16 crop whose x jumps per segment (crop's x is evaluated per frame),
+ * Smart 9:16 timeline: `follow` = 4:5 crop whose x jumps per segment (crop's x is evaluated per frame), as a
+ * 1080x1350 band over a blurred fill of itself,
  * `stack` = top/bottom 9:8 crops in a vstack. With both, the stack is overlaid only during its segments.
  * Expression commas are escaped (`\,`) so the filtergraph parser does not split filters there.
  */
@@ -159,15 +176,22 @@ function smartGraph(layout: SmartLayout, input: string, n: string | number, tail
   for (let k = xs.length - 1; k > 0; k--) {
     if (xs[k].x !== xs[k - 1].x) xExpr = `if(lt(t\\,${xs[k].start})\\,${xs[k - 1].x}\\,${xExpr})`;
   }
-  const follow = `crop=${layout.cropW}:${layout.height}:${xExpr}:0,scale=1080:1920:flags=lanczos,setsar=1`;
-  if (follows.length === segs.length) return `${input}${follow}${tail}${out}`;
+  // The 4:5 crop as a 1080x1350 band centered over a blurred, zoomed fill of itself.
+  const followGraph = (from: string, to: string) =>
+    `${from}crop=${layout.cropW}:${layout.height}:${xExpr}:0,split=2[fa${n}][fb${n}];` +
+    `[fa${n}]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,scale=1080:1920[fbg${n}];` +
+    `[fb${n}]scale=1080:1350:flags=lanczos[ffg${n}];` +
+    `[fbg${n}][ffg${n}]overlay=0:285,setsar=1${to}`;
+  if (follows.length === segs.length) return followGraph(input, `${tail}${out}`);
 
   const enable = segs
     .map((s, k) => (s.kind !== "stack" ? "" : k + 1 < segs.length ? `between(t\\,${t(s.start)}\\,${t(segs[k + 1].start)})` : `gte(t\\,${t(s.start)})`))
     .filter(Boolean)
     .join("+");
   return (
-    `${input}split=2[sf${n}][ss${n}];[sf${n}]${follow}[fo${n}];` +
+    `${input}split=2[sf${n}][ss${n}];` +
+    followGraph(`[sf${n}]`, `[fo${n}]`) +
+    ";" +
     stackGraph(`[ss${n}]`, `[so${n}]`) +
     `;[fo${n}][so${n}]overlay=0:0:enable=${enable}${tail}${out}`
   );

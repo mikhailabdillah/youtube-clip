@@ -141,6 +141,74 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
   return header + events.join("\n") + "\n";
 }
 
+/** Hook headline (reference: a TikTok podcast clipper): yellow like the reference's highlighted line. */
+const HOOK_TITLE_YELLOW = "&H00D4FF&"; // #FFD400 as ASS BGR
+const HOOK_TITLE_FONT = "Liberation Sans"; // packaged in the Docker image; fontconfig falls back elsewhere
+
+/** Post caption -> headline text: hashtags and emoji-like symbols removed, single spaces, uppercase. */
+export function hookTitleText(postCaption: string): string {
+  return postCaption
+    .replace(/#[\p{L}\p{N}_]+/gu, " ")
+    .replace(/[^\p{L}\p{N}\s.,!?'"%:()\-]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
+}
+
+/** Greedy word wrap at `maxChars` per line. */
+export function wrapWords(text: string, maxChars: number): string[] {
+  const lines: string[] = [];
+  for (const word of text.split(" ").filter(Boolean)) {
+    const last = lines[lines.length - 1];
+    if (last !== undefined && (last + " " + word).length <= maxChars) lines[lines.length - 1] = `${last} ${word}`;
+    else lines.push(word);
+  }
+  return lines;
+}
+
+/**
+ * `.ass` for the hook preview: a dark gradient over the lower ~45% of the frame and the headline (bold,
+ * uppercase, white with an outline) centered at 72% of the height, shown for the whole hook. The
+ * second-to-last line (the last when there are two) is yellow, like the reference. Long text gets a
+ * smaller font; more than 6 lines are cut with an ellipsis.
+ */
+export function buildHookTitleAss(
+  text: string,
+  durationSeconds: number,
+  playRes: { width: number; height: number } = { width: 1080, height: 1920 }
+): string {
+  const { width: w, height: h } = playRes;
+  let size = Math.round(w * 0.07);
+  let lines = wrapWords(text, 18);
+  if (lines.length > 5) {
+    size = Math.round(w * 0.058);
+    lines = wrapWords(text, 22);
+  }
+  if (lines.length > 6) lines = [...lines.slice(0, 5), `${lines[5].replace(/[.,!?]*$/, "")}…`];
+  const yellow = lines.length >= 3 ? lines.length - 2 : lines.length === 2 ? 1 : -1;
+  const body = lines.map((l, i) => (i === yellow ? `{\\c${HOOK_TITLE_YELLOW}}${escapeAssText(l)}{\\c&HFFFFFF&}` : escapeAssText(l))).join("\\N");
+  const end = formatAssTime(durationSeconds);
+  const top = Math.round(h * 0.55);
+  const rect = (y: number) => `m 0 0 l ${w} 0 l ${w} ${h - y + 200} l 0 ${h - y + 200}`;
+  return `[Script Info]
+ScriptType: v4.00+
+PlayResX: ${w}
+PlayResY: ${h}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Hook,${HOOK_TITLE_FONT},${size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,3,5,40,40,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,${end},Hook,,0,0,0,,{\\an7\\pos(0,${top})\\p1\\bord0\\shad0\\c&H000000&\\alpha&H50&\\blur60}${rect(top)}{\\p0}
+Dialogue: 0,0:00:00.00,${end},Hook,,0,0,0,,{\\an7\\pos(0,${Math.round(h * 0.68)})\\p1\\bord0\\shad0\\c&H000000&\\alpha&H18&\\blur80}${rect(Math.round(h * 0.68))}{\\p0}
+Dialogue: 1,0:00:00.00,${end},Hook,,0,0,0,,{\\an5\\pos(${Math.round(w / 2)},${Math.round(h * 0.72)})\\fad(150,0)}${body}
+`;
+}
+
 /**
  * Caption languages for the UI, best first: creator subtitles, then the auto-caption track in the
  * video's spoken language ("xx-orig"). The video's own language is moved to the front.

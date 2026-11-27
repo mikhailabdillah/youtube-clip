@@ -36,7 +36,8 @@ export interface Rect {
 }
 
 /**
- * A timeline for one clip. `follow` segments: a full-height 9:16 crop (`cropW` wide) at `x`, so the crop
+ * A timeline for one clip. `follow` segments: a full-height 4:5 crop (`cropW` wide) at `x`, shown as a
+ * 1080x1350 band over a blurred fill of itself (FOLLOW_ASPECT), so the crop
  * jumps with camera cuts. `stack` segments: `stack.top` (facecam or left speaker) over `stack.bottom`
  * (gameplay or right speaker), each 9:8 scaled to 1080x960. Segment `start`s are seconds from the clip start.
  */
@@ -47,6 +48,12 @@ export interface SmartLayout {
   stack?: { top: Rect; bottom: Rect };
   reason: string;
 }
+
+/**
+ * Width/height of the `follow` crop. 4:5 (not a full-height 9:16) keeps more of the shot: it is shown as a
+ * 1080x1350 band in the middle of the 9:16 frame over a blurred, zoomed copy of itself (like the reference).
+ */
+export const FOLLOW_ASPECT = 4 / 5;
 
 /** YuNet 2023mar has a fixed 640x640 input; frames are scaled to fit and padded right/bottom. */
 export const YUNET_SIZE = 640;
@@ -89,7 +96,7 @@ type Shot =
 
 /** What one sampled frame shows; null = no usable face. */
 export function classifyFrame(faces: Box[], width: number, height: number, flat?: FrameFlatness): Shot | null {
-  const cropW = (height * 9) / 16;
+  const cropW = height * FOLLOW_ASPECT;
   const sharpest = Math.max(0, ...faces.map((f) => f.sharpness ?? 0));
   const [main, second] = faces
     .filter((f) => f.h >= height * 0.03 && (f.sharpness === undefined || f.sharpness >= sharpest * MIN_SHARPNESS_SHARE))
@@ -124,7 +131,7 @@ export function chooseSmartLayout(
   height: number,
   flatness: FrameFlatness[] = []
 ): SmartLayout | null {
-  const cropW = even((height * 9) / 16);
+  const cropW = even(height * FOLLOW_ASPECT);
   if (cropW >= width) return null;
   const shots = frames.map((faces, i) => classifyFrame(faces, width, height, flatness[i]));
   const first = shots.find((s) => s !== null);

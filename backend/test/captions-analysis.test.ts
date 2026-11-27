@@ -21,6 +21,9 @@ import { buildSentences, cutAfter, splitAtThoughts } from "../src/modules/analys
 import { applyClipCaptions, applyRefinement, buildKnowledgeGraph, verifyGroundedClaims } from "../src/modules/analysis/grounding.util.js";
 import {
   buildClipAssFile,
+  buildHookTitleAss,
+  hookTitleText,
+  wrapWords,
   cleanCues,
   hexToAssColor,
   listCaptionLanguages,
@@ -843,7 +846,7 @@ test("TC-31: talk/entertainment parts run 1-2 minutes and open with their strong
   assert.ok(graph.includes(",setsar=1,fade=t=out:st=8.75:d=0.25[hv]"));
   assert.ok(graph.includes("color=c=black:s=1080x1920:r=30:d=0.2,setsar=1[blk]"));
   assert.ok(graph.includes(",setsar=1,fade=t=in:st=0:d=0.3[vm]"));
-  assert.ok(graph.includes("anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=0.2"));
+  assert.ok(graph.includes("aevalsrc=exprs='0.8*(2*random(0)-1)*(exp(-t*350)+0.6*exp(-(t-0.06)*450)*gte(t\\,0.06))':s=48000:d=0.2,highpass=f=1500"), "shutter click in the black");
   assert.ok(graph.endsWith("[hv][ha][blk][sil][vm][am]concat=n=3:v=1:a=1[vo][ao]") && !graph.includes("smptehdbars"));
   // The transition is allowlisted at the render boundary (it picks a filter-graph branch).
   const dto = parseRenderDto({
@@ -897,4 +900,27 @@ test("TC-32: every recommended clip gets Gemini's caption and hook, checked like
     ["Gaji 15 juta #shorts", undefined, undefined],
   ]);
   assert.ok(applied.rejected.includes("9000"));
+});
+
+test("TC-33: hook headline = post caption without hashtags, over a dark gradient, burned into the hook only", () => {
+  const text = hookTitleText("Gaji 15 juta tapi makan harus pakai paylater!! Ternyata ini alasannya.. #paylater #shorts 🔥");
+  assert.strictEqual(text, "GAJI 15 JUTA TAPI MAKAN HARUS PAKAI PAYLATER!! TERNYATA INI ALASANNYA..");
+  assert.deepStrictEqual(wrapWords("AB CD EF", 5), ["AB CD", "EF"]);
+  const ass = buildHookTitleAss(text, 11);
+  const dialogue = ass.split("\n").filter((l) => l.startsWith("Dialogue:"));
+  assert.strictEqual(dialogue.length, 3, "two gradient layers + the headline");
+  assert.ok(dialogue.every((l) => l.includes(",0:00:11.00,")), "shown for the whole hook");
+  const lines = dialogue[2].split(",,").pop()!.replace(/^\{[^}]*\}/, "").split("\\N");
+  assert.ok(lines.length >= 3 && lines.length <= 6);
+  // The second-to-last line is yellow, like the reference ("HARUS PAKE PAYLATER!!" above "TERNYATA INI ALASANNYA..").
+  assert.ok(lines[lines.length - 2].startsWith("{\\c&H00D4FF&}") && !lines[lines.length - 1].includes("D4FF"));
+
+  // Only the hook chain gets the headline; the clip chain keeps just the captions.
+  const graph = buildVideoFilterArgs("blur_bg", "c.ass", { start: 20, end: 31, input: "raw.mp4", frame: { width: 1920, height: 1080 }, transition: "blackout", titleAss: "c_hook.ass" })[7];
+  assert.ok(graph.includes(",ass=c.ass,setpts=PTS-STARTPTS,setsar=1,ass=c_hook.ass,fade=t=out"));
+  assert.strictEqual(graph.split("c_hook.ass").length - 1, 1);
+  // With its own captions file (raised above the headline), the hook uses it and the clip keeps c.ass.
+  const raised = buildVideoFilterArgs("center", "c.ass", { start: 20, end: 31, input: "raw.mp4", frame: { width: 1920, height: 1080 }, titleAss: "c_hook.ass", captionsAss: "c_hookcap.ass" })[7];
+  assert.ok(raised.startsWith("[1:v]") && raised.includes(",ass=c_hookcap.ass,setpts=PTS-STARTPTS,setsar=1,ass=c_hook.ass[hv]"));
+  assert.ok(raised.includes(",ass=c.ass,setpts=PTS-STARTPTS,setsar=1[vm]"));
 });

@@ -19,7 +19,7 @@ ffmpeg -version && ffprobe -version
 ffmpeg -hide_banner -filters | grep -w ass   # libass, needed to burn in captions
 ```
 
-> **Captions need libass.** Homebrew's `ffmpeg` 9 is built without it, so local renders skip captions (the job log says so) and still produce clean MP4s. The Docker image's Debian `ffmpeg` has libass plus the caption fonts (`fonts-liberation`, `fonts-dejavu-core`, `fonts-crosextra-carlito`). For captions on macOS, use Docker or a libass-enabled ffmpeg build. Montserrat is not packaged in Debian bookworm; without its TTF, fontconfig falls back to DejaVu Sans.
+> **Captions need libass.** Homebrew's `ffmpeg` 9 is built without it, so local renders skip captions (the job log says so) and still produce clean MP4s. The Docker image's Debian `ffmpeg` has libass plus the caption fonts (`fonts-liberation`, `fonts-dejavu-core`, `fonts-crosextra-carlito`). For captions on macOS, `brew install ffmpeg-full` (keg-only, installs next to `ffmpeg`): the backend puts `/opt/homebrew/opt/ffmpeg-full/bin` first on its own PATH when it exists (override with `FFMPEG_DIR`), so `pnpm dev` needs no shell change. The hook headline also needs libass. Montserrat is not packaged in Debian bookworm; without its TTF, fontconfig falls back to DejaVu Sans.
 
 > **Why deno matters:** if yt-dlp prints `n challenge solving failed: Some formats may be missing`, video formats can disappear and only audio is left. The app now refuses those audio-only slices (the clip fails with a clear error) instead of writing an unplayable MP4. Fix it by updating yt-dlp (`yt-dlp -U`, or `brew upgrade yt-dlp`) and installing deno (`brew install deno`).
 

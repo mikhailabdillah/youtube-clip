@@ -14,11 +14,11 @@ test("smart crop: no face anywhere or a portrait source falls back (null = blur_
   assert.strictEqual(chooseSmartLayout([[face(400, 600, 200, 250)]], 2, 1080, 1920), null);
 });
 
-test("smart crop: one podcast host -> 9:16 crop centered on the face, kept inside the frame", () => {
+test("smart crop: one podcast host -> 4:5 crop centered on the face, kept inside the frame", () => {
   const layout = chooseSmartLayout([[host], [host], []], 2, W, H);
-  assert.deepStrictEqual(layout, { cropW: 606, height: 1080, segments: [{ start: 0, kind: "follow", x: 1122 }], reason: "crop follows the face" });
+  assert.deepStrictEqual(layout, { cropW: 864, height: 1080, segments: [{ start: 0, kind: "follow", x: 992 }], reason: "crop follows the face" });
   const edge = chooseSmartLayout([[face(1800, 300, 110, 300)]], 2, W, H);
-  assert.strictEqual(edge?.segments[0].kind === "follow" && edge.segments[0].x, W - 606);
+  assert.strictEqual(edge?.segments[0].kind === "follow" && edge.segments[0].x, W - 864);
 });
 
 test("smart crop: small facecam in a corner -> facecam on top, gameplay below", () => {
@@ -44,8 +44,8 @@ test("smart crop timeline: the crop follows camera cuts, ignores one odd frame, 
   const frames = [[host], [host], [left], [host], [], [left], [left], [left]];
   const layout = chooseSmartLayout(frames, 2, W, H)!;
   assert.deepStrictEqual(layout.segments, [
-    { start: 0, kind: "follow", x: 1122 },
-    { start: 2.25, kind: "follow", x: 122 },
+    { start: 0, kind: "follow", x: 992 },
+    { start: 2.25, kind: "follow", x: 0 },
   ]);
   assert.strictEqual(layout.reason, "crop follows the face (2 shots)");
 });
@@ -81,7 +81,8 @@ test("smart layouts in the ffmpeg args", () => {
   // Crop x is a per-frame expression; commas escaped for the filtergraph parser.
   assert.deepStrictEqual(buildVideoFilterArgs(follow, "c.ass").slice(0, 4), [
     "-filter_complex",
-    "[0:v]crop=606:1080:if(lt(t\\,2.25)\\,1122\\,122):0,scale=1080:1920:flags=lanczos,setsar=1,ass=c.ass[v]",
+    // 4:5 crop shown as a 1080x1350 band over a blurred fill of itself; captions on top of both.
+    "[0:v]crop=606:1080:if(lt(t\\,2.25)\\,1122\\,122):0,split=2[fa][fb];[fa]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,scale=1080:1920[fbg];[fb]scale=1080:1350:flags=lanczos[ffg];[fbg][ffg]overlay=0:285,setsar=1,ass=c.ass[v]",
     "-map",
     "[v]",
   ]);

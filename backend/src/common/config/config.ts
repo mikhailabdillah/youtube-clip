@@ -10,6 +10,13 @@ dotenv.config({ path: resolve(ROOT_DIR, ".env"), quiet: true });
 
 const fromRoot = (p: string) => resolve(ROOT_DIR, p);
 
+// Homebrew's `ffmpeg` has no libass (no captions, no hook headline); its keg-only `ffmpeg-full` does.
+// When it is installed, every ffmpeg/ffprobe child process uses it. FFMPEG_DIR overrides the location.
+const ffmpegDir = process.env.FFMPEG_DIR ?? "/opt/homebrew/opt/ffmpeg-full/bin";
+if (existsSync(resolve(ffmpegDir, "ffmpeg")) && !(process.env.PATH ?? "").split(":").includes(ffmpegDir)) {
+  process.env.PATH = `${ffmpegDir}:${process.env.PATH ?? ""}`;
+}
+
 function parseChannelIds(raw?: string): string[] {
   if (!raw) return [];
   return raw
