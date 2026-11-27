@@ -77,6 +77,9 @@ const historySection = document.getElementById("history-section");
 const historyGrid = document.getElementById("history-grid");
 const historyEmpty = document.getElementById("history-empty");
 const savedCount = document.getElementById("saved-count");
+const clearLibraryBtn = document.getElementById("clear-library-btn");
+const deleteGroupBtn = document.getElementById("delete-group-btn");
+let shownVideo = null; // the video whose clips the results section shows
 const viewHistoryBtn = document.getElementById("view-history-btn");
 
 // Format seconds to HH:MM:SS
@@ -648,6 +651,7 @@ function updateProgressUI(percent, message) {
 }
 
 function renderResults(videoResult) {
+  shownVideo = videoResult;
   resultsSection.hidden = false;
   resultsSection.scrollIntoView({ behavior: "smooth" });
 
@@ -705,8 +709,22 @@ function renderResults(videoResult) {
           </svg>
           Download MP4
         </a>
+        <button type="button" class="clip-delete-btn">Delete clip</button>
       </div>
     `;
+
+    card.querySelector(".clip-delete-btn").addEventListener("click", async () => {
+      const ok = await deleteFromLibrary(
+        `/api/clips/${encodeURIComponent(videoResult.videoId)}/${encodeURIComponent(clip.fileName)}`,
+        `Delete "${displayTitle}"? The MP4 file is removed and cannot be recovered.`
+      );
+      if (!ok) return;
+      videoResult.clips = videoResult.clips.filter((c) => c.fileName !== clip.fileName);
+      card.remove();
+      const left = clipsGrid.querySelectorAll(".clip-card").length;
+      resultClipsCountBadge.textContent = `${left} Clip${left === 1 ? "" : "s"}`;
+      if (left === 0) hideResults();
+    });
 
     card.querySelector(".clip-copy-btn")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget;
@@ -718,6 +736,53 @@ function renderResults(videoResult) {
 }
 
 // Load and render history of previously clipped videos
+function deleteVideoQuestion(video) {
+  const n = video.clips.length;
+  const what = n === 1 ? "the only clip" : `all ${n} clips`;
+  return `Delete ${what} of "${video.title}"? The MP4 file${n === 1 ? " is" : "s are"} removed and cannot be recovered.`;
+}
+
+function hideResults() {
+  shownVideo = null;
+  resultsSection.hidden = true;
+  clipsGrid.innerHTML = "";
+}
+
+// Deletes are permanent (the MP4s are removed from disk): always confirm, then refresh the library.
+async function deleteFromLibrary(path, question) {
+  if (!window.confirm(question)) return false;
+  try {
+    const res = await fetch(path, { method: "DELETE" });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+    return true;
+  } catch (err) {
+    window.alert(`Delete failed: ${err.message}`);
+    return false;
+  } finally {
+    loadSavedVideos();
+  }
+}
+
+deleteGroupBtn.addEventListener("click", async () => {
+  if (!shownVideo) return;
+  const n = shownVideo.clips.length;
+  const ok = await deleteFromLibrary(
+    `/api/clips/${encodeURIComponent(shownVideo.videoId)}`,
+    deleteVideoQuestion(shownVideo)
+  );
+  if (ok) hideResults();
+});
+
+clearLibraryBtn.addEventListener("click", async () => {
+  const n = savedVideosList.length;
+  const clips = savedVideosList.reduce((sum, v) => sum + v.clips.length, 0);
+  const ok = await deleteFromLibrary(
+    "/api/clips",
+    `Delete the whole saved library: ${n} video${n === 1 ? "" : "s"}, ${clips} clip${clips === 1 ? "" : "s"}? The MP4 files are removed and cannot be recovered.`
+  );
+  if (ok) hideResults();
+});
+
 async function loadSavedVideos() {
   try {
     const res = await fetch("/api/clips");
@@ -725,6 +790,7 @@ async function loadSavedVideos() {
     const data = await res.json();
     savedVideosList = data.videos || [];
     savedCount.textContent = savedVideosList.length;
+    clearLibraryBtn.hidden = savedVideosList.length === 0;
 
     if (savedVideosList.length === 0) {
       historyEmpty.hidden = false;
@@ -739,6 +805,11 @@ async function loadSavedVideos() {
       const card = document.createElement("div");
       card.className = "history-card";
       card.innerHTML = `
+        <button type="button" class="history-delete-btn" aria-label="Delete all clips of this video" title="Delete all clips of this video">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/>
+          </svg>
+        </button>
         <img class="history-thumbnail" src="${escapeHtml(vid.thumbnailUrl)}" alt="${escapeHtml(vid.title)}" loading="lazy"/>
         <div class="history-body">
           <h4 class="history-title" title="${escapeHtml(vid.title)}">${escapeHtml(vid.title)}</h4>
@@ -751,6 +822,15 @@ async function loadSavedVideos() {
 
       card.addEventListener("click", () => {
         renderResults(vid);
+      });
+      card.querySelector(".history-delete-btn").addEventListener("click", async (e) => {
+        e.stopPropagation(); // not "open this video"
+        const n = vid.clips.length;
+        const ok = await deleteFromLibrary(
+          `/api/clips/${encodeURIComponent(vid.videoId)}`,
+          deleteVideoQuestion(vid)
+        );
+        if (ok && shownVideo?.videoId === vid.videoId) hideResults();
       });
 
       historyGrid.appendChild(card);

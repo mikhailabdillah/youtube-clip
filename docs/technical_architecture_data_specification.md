@@ -347,11 +347,13 @@ Style: Default,<font>,<size>,<primary>,&H000000FF,<outline>,&H80000000,-1,0,0,0,
 | `GET /api/jobs/:jobId/stream` | SSE progress (`initial`, `progress`, `completed`, `error`). |
 | `GET /api/jobs/:jobId` | Poll job state. |
 | `GET /api/clips` / `DELETE /api/clips/:videoId` | Library list / delete one video's folder. |
+| `DELETE /api/clips/:videoId/:fileName` | Delete one clip: its MP4 and its `meta.json` entry; the last clip removes the folder. `fileName` must be a bare `*.mp4` name listed in that video's `meta.json` (400 for other names, 404 when not in the library). |
+| `DELETE /api/clips` | Delete the whole library: every folder in `OUTPUT_DIR` named like a video ID (other folders stay). Returns `{ removed }`. |
 | `POST /api/process` | Legacy one-shot detect + render (top N). |
 
 Trust-boundary rules:
 * `resolveInput()` accepts only YouTube hosts (`youtube.com`, `*.youtube.com`, `youtu.be`), 11-char video IDs, `UC…` channel IDs and `@handles`. Everything else is rejected **before** `yt-dlp` runs. All `yt-dlp` calls also pass `--` before the URL.
-* `videoId` in `/api/render` and `DELETE /api/clips/:videoId` must match `^[A-Za-z0-9_-]{11}$` (blocks path traversal such as `..`).
+* `videoId` in `/api/render` and `DELETE /api/clips/:videoId[/:fileName]` must match `^[A-Za-z0-9_-]{11}$` (blocks path traversal such as `..`).
 * Client-sent clip bounds are coerced to integers and must satisfy `clipEnd > clipStart >= 0`.
 * `captionStyle.fontFamily` must be one of the 5 supported fonts (it is written into the `.ass` Style line, where a comma would add fields); `language` must look like `en` / `pt-BR` (yt-dlp treats `--sub-langs` as a regex); numbers are clamped; colors are only ever passed through `hexToAssColor`.
 * The frontend escapes YouTube-supplied text (titles, chapter names) before inserting HTML.

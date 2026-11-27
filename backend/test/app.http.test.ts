@@ -47,6 +47,14 @@ test("POST /api/v1/clips/render validates videoId and clip ranges", async () => 
   assert.deepStrictEqual(await bad.json(), { error: "Invalid clip time range" });
 });
 
+test("DELETE /api/clips/:videoId/:fileName rejects bad names and unknown clips", async () => {
+  const del = (path: string) => fetch(`${base}${path}`, { method: "DELETE" }).then((r) => r.status);
+  assert.strictEqual(await del("/api/clips/dQw4w9WgXcQ/meta.json"), 400, "only .mp4 names");
+  assert.strictEqual(await del("/api/clips/dQw4w9WgXcQ/..%2Fx.mp4"), 400);
+  assert.strictEqual(await del("/api/clips/not-an-id/clip.mp4"), 400);
+  assert.strictEqual(await del("/api/clips/zzzzzzzzzzz/clip_1.mp4"), 404, "not in the library");
+});
+
 test("DELETE /api/clips/.. is rejected (path traversal)", async () => {
   // Raw path on purpose: fetch()/URL would normalize ".." away before sending.
   const status = await new Promise<number | undefined>((resolve, reject) => {

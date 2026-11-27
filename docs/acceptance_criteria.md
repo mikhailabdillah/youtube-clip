@@ -71,6 +71,7 @@ This document defines the formal release and verification criteria for **Project
 * **AC-7.11 (Talk hooks):** A finance, podcast/talk or entertainment video analyzed without a cut length gives parts of about 60–120s, each with a 6–15s hook; the rendered MP4 is hook + clip long and shows a warm flash at the cut.
 * **AC-7.9 (Cut tail):** No speech-based cut ends before the last word: the end is at least 0.3s after it, unless the next sentence starts sooner.
 * **AC-7.7 (Auto domain):** A Sports/Gaming/Music category video stays in that domain even when its transcript mentions money; a podcast that talks about salaries is `podcast_talk`, not `finance`.
+* **AC-7.12 (Library cleanup):** Deleting one clip removes its MP4 and its library entry (the video disappears with its last clip); deleting a video removes its folder; Delete all empties the Saved Library but leaves non-video folders in `OUTPUT_DIR`. Cancelling the confirmation deletes nothing.
 * **AC-7.4 (Filename):** Covered by AC-4.4. *(v2.2 AC-2.4)*
 
 ---
