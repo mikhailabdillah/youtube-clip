@@ -84,6 +84,7 @@ export class RenderService {
 
     let lastPercent = 10; // Caption log lines keep the bar where the current clip has it.
     const log = (message: string) => onProgress?.({ stage: "rendering", message, progressPercent: lastPercent });
+    log("Loading subtitles and the channel name (can take a minute)...");
     const captions = await this.loadCaptions(videoUrl, captionStyle, log);
     const channelTag = await this.detection.getChannelTag(videoUrl); // credit on the hook headline
     const renderedClips: VideoClipMeta[] = [];

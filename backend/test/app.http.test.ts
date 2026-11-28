@@ -2,7 +2,9 @@ import assert from "node:assert";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
+import { EventEmitter } from "node:events";
 import { AppModule } from "../src/app.module.js";
+import { JobsService, SSE_KEEPALIVE_MS } from "../src/modules/jobs/jobs.service.js";
 
 // Boots the real module graph on a random port; none of these requests reach yt-dlp or ffmpeg.
 let base = "";
@@ -72,4 +74,21 @@ test("unknown jobs and routes are JSON 404s", async () => {
   const res = await fetch(`${base}/api/does-not-exist`);
   assert.strictEqual(res.status, 404);
   assert.deepStrictEqual(await res.json(), { error: "Route not found" });
+});
+
+test("job stream: a keep-alive comment every 15s while the client listens, none after it leaves", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const jobs = new JobsService();
+  const job = jobs.start("x", "queued", () => new Promise(() => {})); // a render that is still running
+  const writes: string[] = [];
+  const req = new EventEmitter();
+  const res = { setHeader() {}, flushHeaders() {}, write: (chunk: string) => writes.push(chunk) };
+  jobs.subscribe(job, req as any, res as any);
+  const pings = () => writes.filter((w) => w.startsWith(":")).length;
+  t.mock.timers.tick(SSE_KEEPALIVE_MS * 2);
+  assert.strictEqual(pings(), 2);
+  assert.ok(writes[0].startsWith("event: initial")); // a reconnect gets the whole job first
+  req.emit("close");
+  t.mock.timers.tick(SSE_KEEPALIVE_MS * 2);
+  assert.strictEqual(pings(), 2);
 });
