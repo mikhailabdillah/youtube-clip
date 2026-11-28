@@ -4,6 +4,8 @@ import type { ProcessedVideoResult } from "../library/library.types.js";
 import type { JobState, PipelineProgressEvent, ProgressCallback } from "./jobs.types.js";
 
 const stamp = () => `[${new Date().toLocaleTimeString()}]`;
+/** A render step can run for minutes without an event; an SSE comment this often keeps proxies from dropping the idle stream. */
+export const SSE_KEEPALIVE_MS = 15_000;
 
 /** In-memory background jobs with SSE fan-out. Jobs live until the process restarts. */
 export class JobsService {
@@ -77,7 +79,9 @@ export class JobsService {
     if (job.status === "error") this.write(res, "error", { error: job.error });
 
     job.subscribers.push(res);
+    const keepAlive = setInterval(() => res.write(": keep-alive\n\n"), SSE_KEEPALIVE_MS);
     req.on("close", () => {
+      clearInterval(keepAlive);
       job.subscribers = job.subscribers.filter((s) => s !== res);
     });
   }

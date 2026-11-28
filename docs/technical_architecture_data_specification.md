@@ -347,7 +347,7 @@ Style: Default,<font>,<size>,<primary>,&H000000FF,<outline>,&H80000000,-1,0,0,0,
 | :--- | :--- |
 | `POST /api/v1/videos/analyze` `{url, cutDurationSeconds, domainOverride, refresh}` | Detection + summaries + scores (`AnalyzeResult`), from the saved analysis when there is one (`refresh: true` fetches again). `cutDurationSeconds`: seconds, or `null` / `"full"` for Full Chapter (missing → the domain's `partSeconds`, else 40; the Web UI no longer sends it). Errors come back as `200` with `source: "none"` and `message`. |
 | `POST /api/v1/clips/render` `{videoId, title?, clips, cropMode, captionStyle}` | Starts a render job, returns `{jobId}`. `captionStyle` missing → defaults (captions on). Clips may carry only `label`; the chapter name for the filename is taken from it. |
-| `GET /api/jobs/:jobId/stream` | SSE progress (`initial`, `progress`, `completed`, `error`). |
+| `GET /api/jobs/:jobId/stream` | SSE progress (`initial`, `progress`, `completed`, `error`). Every connect starts with `initial` (state + full log) and replays a finished job's `completed`/`error`, so a reconnect loses nothing. A `: keep-alive` comment every 15s keeps proxies from dropping the stream during long download/encode steps. Jobs live in memory: after a server restart the stream and `GET /api/jobs/:jobId` are `404`. |
 | `GET /api/jobs/:jobId` | Poll job state. |
 | `GET /api/clips` / `DELETE /api/clips/:videoId` | Library list / delete one video's folder. |
 | `DELETE /api/clips/:videoId/:fileName` | Delete one clip: its MP4 and its `meta.json` entry; the last clip removes the folder. `fileName` must be a bare `*.mp4` name listed in that video's `meta.json` (400 for other names, 404 when not in the library). |

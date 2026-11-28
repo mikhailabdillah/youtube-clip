@@ -593,23 +593,26 @@ function connectJobStream(jobId) {
     currentEventSource.close();
   }
 
-  currentEventSource = new EventSource(`/api/jobs/${jobId}/stream`);
+  const es = new EventSource(`/api/jobs/${jobId}/stream`);
+  currentEventSource = es;
 
-  currentEventSource.addEventListener("initial", (e) => {
+  // Sent on every (re)connect with the full job log, so a reconnect replaces the log instead of repeating it.
+  es.addEventListener("initial", (e) => {
     const state = JSON.parse(e.data);
     updateProgressUI(state.progressPercent, state.currentMessage);
+    logConsole.innerHTML = "";
     if (state.logs) {
       state.logs.forEach((l) => appendLog(l));
     }
   });
 
-  currentEventSource.addEventListener("progress", (e) => {
+  es.addEventListener("progress", (e) => {
     const data = JSON.parse(e.data);
     updateProgressUI(data.progressPercent, data.message);
     appendLog(`[${new Date().toLocaleTimeString()}] ${data.message}`);
   });
 
-  currentEventSource.addEventListener("completed", (e) => {
+  es.addEventListener("completed", (e) => {
     const data = JSON.parse(e.data);
     updateProgressUI(100, "Rendering complete!");
     appendLog(`[${new Date().toLocaleTimeString()}] Video successfully rendered.`);
@@ -635,16 +638,33 @@ function connectJobStream(jobId) {
     }
   });
 
-  currentEventSource.addEventListener("error", (e) => {
-    let message = "Lost connection to the server. The render may still finish; check the library.";
-    try {
-      message = JSON.parse(e.data).error || message;
-    } catch {
-      // Native EventSource connection error (no data)
+  // `error` is either the job's own failure (server event with data) or a dropped connection (no data).
+  es.addEventListener("error", async (e) => {
+    if (es !== currentEventSource) return; // a newer render replaced this stream
+    if (e.data) {
+      showRenderFailure(JSON.parse(e.data).error || "Rendering failed");
+      es.close();
+      currentEventSource = null;
+      return;
     }
-    showRenderFailure(message);
-    currentEventSource?.close();
+    // Dropped connection: the browser reconnects by itself and the server replays the job. The render keeps going.
+    if (es.readyState === EventSource.CONNECTING) {
+      progressDetailMessage.textContent = "Connection lost, reconnecting... (the render keeps going on the server)";
+      return;
+    }
+    // The server refused the reconnect: usually the job is gone because the server restarted.
+    es.close();
     currentEventSource = null;
+    const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`).catch(() => null);
+    if (res?.status === 404) {
+      loadSavedVideos();
+      showRenderFailure("The server restarted and this render stopped. Clips finished before that are in the Saved Library.");
+    } else if (res?.ok) {
+      // The job is still there: listen again (paused, so a failing stream cannot loop; skipped if a newer render started).
+      setTimeout(() => currentEventSource || connectJobStream(jobId), 3000);
+    } else {
+      showRenderFailure("Lost connection to the server. The render may still finish; check the Saved Library.");
+    }
   });
 }
 
