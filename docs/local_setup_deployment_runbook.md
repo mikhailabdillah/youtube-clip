@@ -8,7 +8,15 @@ This guide covers running **Project Clipping** locally first, deploying via Dock
 
 ### 1.1 Prerequisites
 
-Verify that Node.js, pnpm, `yt-dlp`, a JS runtime for yt-dlp, and `ffmpeg`/`ffprobe` are installed and available in your `PATH`:
+Install the system tools. The per-OS commands and what each tool is for are in the [README](../README.md#-local-development). On macOS:
+
+```bash
+brew install node yt-dlp deno ffmpeg-full
+brew install --cask font-dejavu font-liberation font-montserrat   # optional caption fonts
+corepack enable
+```
+
+Then verify that Node.js, pnpm, `yt-dlp`, deno, and an `ffmpeg`/`ffprobe` with libass are available:
 
 ```bash
 node -v      # v22+ LTS
@@ -16,10 +24,10 @@ pnpm -v      # matches "packageManager" in package.json
 yt-dlp -U    # keep yt-dlp current; YouTube breaks old versions often
 deno --version   # JS runtime yt-dlp uses to solve YouTube's n/sig challenges
 ffmpeg -version && ffprobe -version
-ffmpeg -hide_banner -filters | grep -w ass   # libass, needed to burn in captions
+ffmpeg -hide_banner -filters | grep -w ass   # libass, needed to burn in captions (macOS: check /opt/homebrew/opt/ffmpeg-full/bin/ffmpeg)
 ```
 
-> **Captions need libass.** Homebrew's `ffmpeg` 9 is built without it, so local renders skip captions (the job log says so) and still produce clean MP4s. The Docker image's Debian `ffmpeg` has libass plus the caption fonts (`fonts-liberation`, `fonts-dejavu-core`, `fonts-crosextra-carlito`). For captions on macOS, `brew install ffmpeg-full` (keg-only, installs next to `ffmpeg`): the backend puts `/opt/homebrew/opt/ffmpeg-full/bin` first on its own PATH when it exists (override with `FFMPEG_DIR`), so `pnpm dev` needs no shell change. The hook headline also needs libass. Montserrat is not packaged in Debian bookworm; without its TTF, fontconfig falls back to DejaVu Sans.
+> **Captions need libass.** Homebrew's `ffmpeg` 9 is built without it, so local renders skip captions (the job log says so) and still produce clean MP4s. The Docker image's Debian `ffmpeg` has libass plus the caption fonts (`fonts-liberation`, `fonts-dejavu-core`, `fonts-crosextra-carlito`). For captions on macOS, `brew install ffmpeg-full` (keg-only, installs next to `ffmpeg`): the backend puts `/opt/homebrew/opt/ffmpeg-full/bin` first on its own PATH when it exists (override with `FFMPEG_DIR`, e.g. `/usr/local/opt/ffmpeg-full/bin` on an Intel Mac), so `pnpm dev` needs no shell change. On Linux, Debian/Ubuntu's `ffmpeg` already has libass. The hook headline also needs libass. Montserrat is not packaged in Debian bookworm; without its TTF, fontconfig falls back to DejaVu Sans.
 
 > **Why deno matters:** if yt-dlp prints `n challenge solving failed: Some formats may be missing`, video formats can disappear and only audio is left. The app now refuses those audio-only slices (the clip fails with a clear error) instead of writing an unplayable MP4. Fix it by updating yt-dlp (`yt-dlp -U`, or `brew upgrade yt-dlp`) and installing deno (`brew install deno`).
 
@@ -81,6 +89,9 @@ youtube-clipper/
    # Optional Anti-Block Settings (usually unnecessary on a local residential IP)
    YTDLP_COOKIES_PATH=./data/cookies.txt
    YTDLP_PROXY_URL=
+
+   # Optional: folder of an ffmpeg/ffprobe with libass (default: Homebrew's ffmpeg-full on Apple Silicon)
+   # FFMPEG_DIR=/usr/local/opt/ffmpeg-full/bin
    ```
 
 ### 1.4 Running Locally
