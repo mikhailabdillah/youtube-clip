@@ -55,6 +55,7 @@ This document defines the formal release and verification criteria for **Project
 * **AC-6.4 (Color):** Any valid `#RRGGBB` converts to `&H00BBGGRR` (`#FFE600` → `&H0000E6FF`, `#00E5FF` → `&H00FFE500`) with a black 5px outline. *(v2.2 AC-1.4)*
 * **AC-6.5 (No-Caption Fallback):** No creator subtitles and no auto-captions (or an `ffmpeg` without libass) → the render completes without error as a clean, uncaptioned clip, and the job log says why. *(v2.2 AC-1.5)*
 * **AC-6.6 (Cleanup):** `.vtt`, `.ass`, `*_audio.aac` and `*_raw.mp4` are removed after the render finishes or fails. *(v2.2 AC-1.6)*
+* **AC-6.8 (Whisper transcript):** With a Whisper model installed, analyzing a video ≤ 90 min with no subtitle track returns scored candidates with transcript-based reasons (not all `50`, not "No transcript available"), `whisperCaptions: true`, and saves `data/transcripts/<videoId>.vtt`; a later render burns in captions from that file without transcribing again. *(TC-38)*
 * **AC-6.7 (Gemini auto-captions):** With `GEMINI_API_KEY` and no subtitle track in the requested language, the clip is rendered with burned-in captions transcribed from its own audio (cues ≤ 7 words, inside the clip, no overlaps), and the job log says Gemini transcribed it. A Gemini failure still produces an uncaptioned clip. *(TC-23)*
 
 ---

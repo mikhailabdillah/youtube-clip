@@ -31,8 +31,9 @@ export class AnalysisController {
         chapterSummaries: [],
         recommendedClips: [],
         scoredBy: "manual",
-      chaptersBy: null,
-      aiCaptions: false,
+        chaptersBy: null,
+        aiCaptions: false,
+        whisperCaptions: false,
       };
       res.json(failed);
     }
