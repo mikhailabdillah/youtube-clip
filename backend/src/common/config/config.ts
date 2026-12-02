@@ -35,6 +35,10 @@ export const config = {
   outputDir: fromRoot(process.env.OUTPUT_DIR ?? "clips"),
   // Saved analyses (one JSON per video), so a pasted link or a library video is not fetched again.
   analysisDir: fromRoot(process.env.ANALYSIS_DIR ?? "data/analyses"),
+  // Whisper transcripts (one .vtt per video) of videos without subtitles; reused by analysis and render.
+  transcriptDir: fromRoot("data/transcripts"),
+  // whisper.cpp model for videos without subtitles. Missing file = Whisper off (the Gemini per-clip fallback stays).
+  whisperModel: fromRoot(process.env.WHISPER_MODEL ?? "data/models/ggml-large-v3-turbo-q5_0.bin"),
   frontendDistDir: fromRoot("frontend/dist"),
   pollIntervalMs: Number(process.env.POLL_INTERVAL_MINUTES ?? 5) * 60 * 1000,
 

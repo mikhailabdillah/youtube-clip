@@ -209,8 +209,9 @@ customColorInput.addEventListener("input", () => selectColor(customColorInput.va
 updateCaptionPreview();
 
 // Languages come from the analyzed video, best first (creator subtitles, then the original auto track).
-// No track: Gemini transcribes each clip when the server has a key (aiCaptions), else no captions.
-function populateCaptionLanguages(languages, aiCaptions) {
+// No track: the Whisper transcript (whisperCaptions), else Gemini transcribes each clip when the server
+// has a key (aiCaptions), else no captions.
+function populateCaptionLanguages(languages, aiCaptions, whisperCaptions) {
   captionLanguageSelect.innerHTML = "";
   for (const lang of languages) {
     const opt = document.createElement("option");
@@ -223,7 +224,9 @@ function populateCaptionLanguages(languages, aiCaptions) {
     captionLanguageSelect.value = captionStyle.language;
     captionNote.hidden = true;
   } else {
-    captionNote.textContent = aiCaptions
+    captionNote.textContent = whisperCaptions
+      ? "This video has no subtitles yet. Captions come from the Whisper transcript of its audio."
+      : aiCaptions
       ? "This video has no subtitles yet. Gemini will transcribe each clip for its captions."
       : "This video has no subtitles yet. Clips will render without captions.";
     captionNote.hidden = false;
@@ -402,7 +405,7 @@ function renderPreview(data) {
     chapterSummariesList.appendChild(li);
   }
 
-  populateCaptionLanguages(data.availableCaptionLanguages || [], data.aiCaptions);
+  populateCaptionLanguages(data.availableCaptionLanguages || [], data.aiCaptions, data.whisperCaptions);
   allPartsTitle.textContent = data.source === "chapters" ? "All chapter parts" : "All candidates";
   totalSegmentsCount.textContent = data.clips.length;
   applyCurrentDurationToPreview();

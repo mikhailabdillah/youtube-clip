@@ -30,10 +30,12 @@ export class RenderService {
   ) {}
 
   /**
-   * Loads the caption track once per batch. No track -> Gemini transcribes each clip (when configured).
+   * Loads the caption track once per batch. No track -> the Whisper transcript the analysis saved, else
+   * Gemini transcribes each clip (when configured).
    * No track and no Gemini, or no libass -> undefined + a job-log line, never a failure.
    */
   private async loadCaptions(
+    videoId: string,
     videoUrl: string,
     style: CaptionStyleOptions,
     log: (message: string) => void
@@ -47,7 +49,7 @@ export class RenderService {
     if (!(await this.videoProcessor.hasLibass())) {
       return skip("Captions skipped: this ffmpeg build has no libass (ass filter). Rendering without captions.");
     }
-    const cues = await this.captionsService.getCues(videoUrl, style.language);
+    const cues = (await this.captionsService.getCues(videoUrl, style.language)) ?? (await this.captionsService.savedTranscript(videoId));
     if (cues) return { cues, style };
     if (!this.gemini.enabled) return skip(`No "${style.language}" subtitles for this video. Rendering without captions.`);
     log(`No "${style.language}" subtitles for this video: Gemini will transcribe each clip.`);
@@ -85,7 +87,7 @@ export class RenderService {
     let lastPercent = 10; // Caption log lines keep the bar where the current clip has it.
     const log = (message: string) => onProgress?.({ stage: "rendering", message, progressPercent: lastPercent });
     log("Loading subtitles and the channel name (can take a minute)...");
-    const captions = await this.loadCaptions(videoUrl, captionStyle, log);
+    const captions = await this.loadCaptions(videoId, videoUrl, captionStyle, log);
     const channelTag = await this.detection.getChannelTag(videoUrl); // credit on the hook headline
     const renderedClips: VideoClipMeta[] = [];
     const failures: string[] = [];

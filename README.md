@@ -7,7 +7,7 @@ An automated, local-first YouTube engagement highlight extraction pipeline with 
 ## ✨ Features
 
 - **Web UI**: centered prompt bar with 300ms debounced auto-analysis, video + chapter summaries, a domain badge (with override), **Recommended Clips** scored 0–100, an expandable list of every chapter part, cut-time chips (10–60s or Full Chapter), a caption style panel with a live 9:16 preview, real-time SSE progress, in-browser playback and a saved library.
-- **Burned-in captions**: creator subtitles first, YouTube auto-captions as fallback; rolling auto-captions are de-duplicated and rebased per clip, then burned in via `.ass` with your font, size (48–96px) and color. Needs an `ffmpeg` built with libass: the Docker image has one; on macOS install `ffmpeg-full` (see [Local Development](#-local-development)). Without libass, clips still render, just without captions.
+- **Burned-in captions**: creator subtitles first, YouTube auto-captions as fallback, then a local Whisper transcript for videos with no subtitles yet; rolling auto-captions are de-duplicated and rebased per clip, then burned in via `.ass` with your font, size (48–96px) and color. Needs an `ffmpeg` built with libass: the Docker image has one; on macOS install `ffmpeg-full` (see [Local Development](#-local-development)). Without libass, clips still render, just without captions.
 - **Scoring**: deterministic 0–100 score per candidate (speech density, clean sentence edges, chapter keywords, replay heat) with domain-specific weights (`sports`, `games`, `finance`, `tech`, `podcast_talk`, `education`, `entertainment`). With `GEMINI_API_KEY`, Gemini refines scores and summaries; anything citing numbers or tickers not in the video is discarded. It also writes chapters for videos that have none, and transcribes clips for captions when a video has no subtitles.
 - **Detection hierarchy** (`backend/src/modules/detection/`):
   1. **YouTube chapters**: each chapter is split into sequential parts (`Intro (Part 1/4)` …); remainders under 3s merge into the previous part.
@@ -52,6 +52,7 @@ Running outside Docker needs a few system tools besides Node. Install them once,
 | **yt-dlp** (latest) | Reads video metadata, subtitles and live chat, and downloads only the clip's time range. YouTube breaks old versions often |
 | **deno** | JavaScript runtime yt-dlp uses to solve YouTube's player challenges. Without it, downloads can come back audio-only and the clip fails |
 | **ffmpeg-full** (ffmpeg + ffprobe **with libass**) | Encodes the 9:16 clips. libass draws the burned-in captions and the hook headline |
+| Whisper model *(optional)* | `whisper-cli` (whisper.cpp, comes with `ffmpeg-full`) plus a model file. Transcribes videos that have no subtitles yet, so scores and captions work on fresh uploads |
 | Caption fonts *(optional)* | DejaVu, Liberation and Montserrat, the fonts offered in the caption panel. Missing fonts fall back to a default |
 
 **macOS (Homebrew):**
@@ -61,6 +62,9 @@ brew install node yt-dlp deno
 brew install ffmpeg-full
 brew install --cask font-dejavu font-liberation font-montserrat   # optional caption fonts
 corepack enable                                                   # provides the pinned pnpm
+# optional, 574 MB: Whisper model for videos without subtitles (whisper-cli comes with ffmpeg-full)
+mkdir -p data/models && curl -L -o data/models/ggml-large-v3-turbo-q5_0.bin \
+  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
 ```
 
 > **Why `ffmpeg-full` and not `ffmpeg`?** Homebrew's regular `ffmpeg` is built without libass, so clips would render without captions or a headline. `ffmpeg-full` is keg-only: it installs alongside `ffmpeg` without replacing it. The backend puts `/opt/homebrew/opt/ffmpeg-full/bin` first on its own PATH when that folder exists, so you don't need to change your shell. On an Intel Mac, or with ffmpeg installed somewhere else, set `FFMPEG_DIR` in `.env`, for example `FFMPEG_DIR=/usr/local/opt/ffmpeg-full/bin`.
@@ -152,6 +156,7 @@ More detail (directory tree, Docker on a VPS, anti-block setup) is in the [setup
 | `TOP_N_CLIPS` | `3` | Number of hype peaks the poller clips, and the minimum number of Recommended Clips (the UI adds every other clip scoring ≥ 70, up to 10) |
 | `GEMINI_API_KEY` | `""` | Optional: enables Gemini refinement of scores and summaries, chapters for videos without any, and captions for videos without subtitles |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.5-flash` | Gemini models for refinement, chapters, domain and moments; comma-separated, primary first, the next is tried on 503/429/404 |
+| `WHISPER_MODEL` | `data/models/ggml-large-v3-turbo-q5_0.bin` | whisper.cpp model that transcribes videos without subtitles (up to 90 min). Missing file = Whisper off |
 | `GEMINI_TRANSCRIBE_MODEL` | `gemini-3.5-flash-lite,gemini-3.1-flash-lite` | Gemini models that transcribe clips for captions (same fallback) |
 | `MIN_HYPE_INTENSITY` | `0.70` | Local maxima minimum intensity threshold (0.0 to 1.0) |
 | `MIN_GAP_SECONDS` | `60` | Minimum separation between adjacent hype peaks |
