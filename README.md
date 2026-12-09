@@ -53,7 +53,7 @@ Running outside Docker needs a few system tools besides Node. Install them once,
 | **deno** | JavaScript runtime yt-dlp uses to solve YouTube's player challenges. Without it, downloads can come back audio-only and the clip fails |
 | **ffmpeg-full** (ffmpeg + ffprobe **with libass**) | Encodes the 9:16 clips. libass draws the burned-in captions and the hook headline |
 | Whisper model *(optional)* | `whisper-cli` (whisper.cpp, comes with `ffmpeg-full`) plus a model file. Transcribes videos that have no subtitles yet, so scores and captions work on fresh uploads |
-| Caption fonts *(optional)* | DejaVu, Liberation and Montserrat, the fonts offered in the caption panel. Missing fonts fall back to a default |
+| Caption fonts *(optional)* | Neue Montreal (default; install it yourself), DejaVu, Liberation and Montserrat, the fonts offered in the caption panel. Missing fonts fall back to a default |
 
 **macOS (Homebrew):**
 

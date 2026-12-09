@@ -182,8 +182,8 @@ export interface DetectionResult {
 export interface CaptionStyleOptions {
   enabled: boolean;        // default true
   language: string;        // "en", "id", "pt-BR"... (validated: plain codes only, yt-dlp treats it as a regex)
-  fontFamily: "Liberation Sans" | "DejaVu Sans" | "Montserrat" | "DejaVu Serif" | "DejaVu Sans Mono";
-  fontSize: number;        // px on 1080x1920, default 64, clamped 24-160
+  fontFamily: "Neue Montreal" | "Liberation Sans" | "DejaVu Sans" | "Montserrat" | "DejaVu Serif" | "DejaVu Sans Mono";
+  fontSize: number;        // px on 1080x1920, default 80, clamped 24-160
   primaryColorHex: string; // "#FFFFFF" default; invalid -> white
   outlineColorHex: string; // "#000000"
   outlineWidth: number;    // 5 (0-12)
@@ -306,7 +306,7 @@ YouTube auto-captions are rolling 2-line windows with inline word timings (`<00:
 ```text
 Style: Default,<font>,<size>,<primary>,&H000000FF,<outline>,&H80000000,-1,0,0,0,100,100,0,0,1,<outlineWidth>,2,2,80,80,<marginBottom>,1
 ```
-(bold, 2px shadow, Alignment 2 = bottom-center). Docker installs `fonts-liberation`, `fonts-dejavu-core`, `fonts-crosextra-carlito`; Montserrat is not packaged in Debian bookworm, so fontconfig falls back to DejaVu Sans unless its TTF is added.
+(bold, 2px shadow, Alignment 2 = bottom-center). Docker installs `fonts-liberation`, `fonts-dejavu-core`, `fonts-crosextra-carlito`; Neue Montreal (the default) and Montserrat are not packaged in Debian bookworm, so fontconfig falls back unless their font files are added.
 
 ### 3.8 Summaries, Taxonomy & Pass 1 Scoring (`analysis.util.ts`)
 * **Transcript language:** `availableCaptionLanguages[0]` (the video's own language first). No track → scoring uses heat only, summaries fall back to chapter titles.
@@ -360,7 +360,7 @@ Trust-boundary rules:
 * `resolveInput()` accepts only YouTube hosts (`youtube.com`, `*.youtube.com`, `youtu.be`), 11-char video IDs, `UC…` channel IDs and `@handles`. Everything else is rejected **before** `yt-dlp` runs. All `yt-dlp` calls also pass `--` before the URL.
 * `videoId` in `/api/render` and `DELETE /api/clips/:videoId[/:fileName]` must match `^[A-Za-z0-9_-]{11}$` (blocks path traversal such as `..`).
 * Client-sent clip bounds are coerced to integers and must satisfy `clipEnd > clipStart >= 0`.
-* `captionStyle.fontFamily` must be one of the 5 supported fonts (it is written into the `.ass` Style line, where a comma would add fields); `language` must look like `en` / `pt-BR` (yt-dlp treats `--sub-langs` as a regex); numbers are clamped; colors are only ever passed through `hexToAssColor`.
+* `captionStyle.fontFamily` must be one of the 6 supported fonts (it is written into the `.ass` Style line, where a comma would add fields); `language` must look like `en` / `pt-BR` (yt-dlp treats `--sub-langs` as a regex); numbers are clamped; colors are only ever passed through `hexToAssColor`.
 * The frontend escapes YouTube-supplied text (titles, chapter names) before inserting HTML.
 
 ---

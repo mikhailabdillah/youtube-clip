@@ -107,8 +107,8 @@ test("TC-12 (v2.2 TC-03): cues for clip 40-80 are rebased to start at 00:00:00",
   );
   const ass = buildClipAssFile(cues, DEFAULT_CAPTION_STYLE);
   assert.match(ass, /PlayResX: 1080\nPlayResY: 1920/);
-  // Bottom-center (Alignment 2) with MarginV 340, default white Liberation Sans 64
-  assert.match(ass, /Style: Default,Liberation Sans,64,&H00FFFFFF,&H000000FF,&H00000000,.*,1,5,2,2,80,80,340,1\n/);
+  // Bottom-center (Alignment 2) with MarginV 340, default white Neue Montreal 80
+  assert.match(ass, /Style: Default,Neue Montreal,80,&H00FFFFFF,&H000000FF,&H00000000,.*,1,5,2,2,80,80,340,1\n/);
   assert.match(ass, /Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,So the market/);
 });
 
@@ -158,7 +158,7 @@ test("parseCaptionStyle allowlists font + language and clamps numbers", () => {
     enabled: false,
     primaryColorHex: "#00FF88",
   });
-  assert.strictEqual(style.fontFamily, "Liberation Sans");
+  assert.strictEqual(style.fontFamily, "Neue Montreal");
   assert.strictEqual(style.language, "en");
   assert.strictEqual(style.fontSize, 160);
   assert.strictEqual(style.outlineWidth, 5);

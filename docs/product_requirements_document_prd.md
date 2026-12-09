@@ -77,8 +77,8 @@ The metadata and segmentation engine (`backend/src/modules/detection/`) must eva
 ### FR-6: Burned-In Captions & Custom Styling (v2.2 FR-1)
 * **FR-6.1 (Toggle & Language):** Captions are on by default (`captionStyle.enabled`, default `true`). The language comes from the video's own tracks (`availableCaptionLanguages`, best first; default `en` when the client sends none). Creator subtitles (`--write-subs`) win over YouTube auto-captions (`--write-auto-subs`). A video with no track in that language renders a clean, uncaptioned clip and logs a notice; it never fails the render. If the installed `ffmpeg` has no `libass`, captions are skipped the same way (Homebrew's `ffmpeg` 9 ships without it; the Docker image has it).
 * **FR-6.2 (Style):**
-  * **Font (`fontFamily`):** `Liberation Sans` (default), `DejaVu Sans`, `Montserrat`, `DejaVu Serif`, `DejaVu Sans Mono`. Only these names are accepted.
-  * **Size (`fontSize`, px on the 1080x1920 canvas):** Small `48`, Medium `64` (default), Large `80`, XL `96`; custom values are clamped to `24–160`.
+  * **Font (`fontFamily`):** `Neue Montreal` (default; must be installed where ffmpeg runs, else fontconfig falls back), `Liberation Sans`, `DejaVu Sans`, `Montserrat`, `DejaVu Serif`, `DejaVu Sans Mono`. Only these names are accepted.
+  * **Size (`fontSize`, px on the 1080x1920 canvas):** Normal `80` (default), Large `96`, Extra large `112`; custom values are clamped to `24–160`.
   * **Color (`primaryColorHex`):** presets `#FFFFFF` (default), `#FFE600`, `#00FF88`, `#00E5FF`, `#FF4D4D`, or any `#RRGGBB` / `#RGB`, converted to ASS `&H00BBGGRR`. Invalid input falls back to white.
   * **Outline:** `#000000`, `5px` stroke, `2px` drop shadow.
 * **FR-6.3 (Safe Placement):** Bottom-center (`Alignment = 2`), `MarginV = 340` on the 1920px canvas, above Shorts/TikTok/Reels UI.

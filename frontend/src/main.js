@@ -9,8 +9,8 @@ let savedVideosList = [];
 const captionStyle = {
   enabled: true,
   language: "en",
-  fontFamily: "Liberation Sans",
-  fontSize: 64,
+  fontFamily: "Neue Montreal",
+  fontSize: 80,
   primaryColorHex: "#FFFFFF",
   outlineColorHex: "#000000",
   outlineWidth: 5,
@@ -153,6 +153,7 @@ domainSelect.addEventListener("change", () => {
 
 // Caption Customization Panel
 const CAPTION_FONT_STACKS = {
+  "Neue Montreal": "'Neue Montreal', 'PP Neue Montreal', 'Helvetica Neue', Arial, sans-serif",
   "Liberation Sans": "'Liberation Sans', Arial, Helvetica, sans-serif",
   "DejaVu Sans": "'DejaVu Sans', Verdana, sans-serif",
   Montserrat: "Montserrat, Poppins, sans-serif",
