@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -36,6 +36,7 @@ import {
   sliceCuesForClip,
 } from "../src/modules/captions/caption-builder.util.js";
 import { DEFAULT_CAPTION_STYLE } from "../src/modules/captions/captions.types.js";
+import { CaptionsService, MAX_WHISPER_SECONDS } from "../src/modules/captions/captions.service.js";
 import { buildClipsFromChapters } from "../src/modules/detection/clip-builder.util.js";
 import { parseCaptionStyle } from "../src/modules/render/dto/render.dto.js";
 import { buildOutputFilename, buildVideoFilterArgs } from "../src/modules/render/video-processor.util.js";
@@ -445,7 +446,7 @@ test("TC-22: Gemini chapters are sanitized: valid times only, sorted, >= 30s apa
 /** Detection with no creator chapters (heatmap tier), Gemini faked. */
 function fakeAnalysis(
   aiChapters: unknown,
-  ai: { domain?: string | null; moments?: unknown; captions?: unknown } = {},
+  ai: { domain?: string | null; moments?: unknown; captions?: unknown; transcript?: Array<{ start: number; end: number; text: string }> } = {},
   savedDir = mkdtempSync(join(tmpdir(), "clipper-analyses-")) // never the real data/analyses/
 ) {
   const detection = {
@@ -471,7 +472,7 @@ function fakeAnalysis(
   const service = new AnalysisService(
     { detectHypeClips: async () => detection } as any,
     {} as any,
-    { getCues: async () => null } as any,
+    { getCues: async () => null, transcribeVideo: async () => ai.transcript ?? null } as any,
     gemini as any,
     savedDir
   );
@@ -499,6 +500,28 @@ test("a pasted link is analyzed once: later pastes (and restarts) read data/anal
   assert.strictEqual(refreshed.savedAt, undefined);
   assert.ok(restarted.calls.length > 0);
   assert.ok(calls.length > callsAfterFirst);
+});
+
+test("no subtitle track: the Whisper transcript feeds scoring and is flagged for the caption note", async () => {
+  const transcript = Array.from({ length: 60 }, (_, i) => ({ start: i * 10, end: i * 10 + 9, text: `Kalimat nomor ${i} tentang kasus ini.` }));
+  const withWhisper = await fakeAnalysis(null, { transcript }).service.analyze({ url: "abcdefghijk", cutDuration: 40, domainOverride: null });
+  assert.strictEqual(withWhisper.whisperCaptions, true);
+  assert.ok(withWhisper.clips.every((c) => c.reason !== "No transcript available"));
+  const without = await fakeAnalysis(null).service.analyze({ url: "abcdefghijk", cutDuration: 40, domainOverride: null });
+  assert.strictEqual(without.whisperCaptions, false);
+});
+
+test("Whisper transcripts: saved .vtt is reused without transcribing; off without a model or for bad ids and long videos", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "clipper-transcripts-"));
+  writeFileSync(join(dir, "abcdefghijk.vtt"), "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n Halo semua.\n\n00:00:03.000 --> 00:00:05.000\n Halo semua.\n");
+  const service = new CaptionsService(dir, join(dir, "no-model.bin"));
+  assert.strictEqual(service.whisperEnabled, false);
+  // Whisper's repeated lines collapse into one cue (cleanCues).
+  assert.deepStrictEqual(await service.transcribeVideo("abcdefghijk", 600), [{ start: 1, end: 5, text: "Halo semua." }]);
+  assert.strictEqual(await service.transcribeVideo("zzzzzzzzzzz", 600), null);
+  assert.strictEqual(await service.savedTranscript("../etc/pass"), null);
+  const enabled = new CaptionsService(dir, join(dir, "abcdefghijk.vtt")); // any existing file turns Whisper on
+  assert.strictEqual(await enabled.transcribeVideo("zzzzzzzzzzz", MAX_WHISPER_SECONDS + 1), null);
 });
 
 test("TC-22: a video without chapters gets Gemini chapters; Gemini failing keeps the heatmap result", async () => {
@@ -573,7 +596,7 @@ test("TC-23: no subtitle track + Gemini -> each clip is transcribed; a failed tr
     { saveRenderResult: async () => {} } as any,
     { getChannelTag: async () => "" } as any,
     {} as any,
-    { getCues: async () => null } as any,
+    { getCues: async () => null, savedTranscript: async () => null } as any,
     { enabled: true, transcribeAudio: async () => null } as any
   );
   const clip = { rank: 1, source: "chapters", label: "Intro", peakTimestamp: 5, rawStart: 0, rawEnd: 10,

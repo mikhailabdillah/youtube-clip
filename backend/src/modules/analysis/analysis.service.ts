@@ -71,6 +71,7 @@ export class AnalysisService {
       scoredBy: "manual",
       chaptersBy: detection.source === "chapters" ? "creator" : null,
       aiCaptions: this.gemini.enabled,
+      whisperCaptions: false,
     };
     const canUseGemini = this.gemini.enabled && detection.duration > 0;
     if (!canUseGemini && (detection.source === "none" || detection.clips.length === 0)) return empty;
@@ -81,7 +82,11 @@ export class AnalysisService {
     }
     // Canonical URL so the render step reuses this download from the captions cache.
     const videoUrl = `https://www.youtube.com/watch?v=${detection.videoId}`;
-    const cues = languages.length ? await this.captions.getCues(videoUrl, languages[0]) : null;
+    // No subtitle track (new upload, auto-captions not ready): Whisper transcribes the audio, so scoring,
+    // summaries and finished-thought cuts still have text. Saved to disk; the render reuses it.
+    const subtitles = languages.length ? await this.captions.getCues(videoUrl, languages[0]) : null;
+    const cues = subtitles ?? (await this.captions.transcribeVideo(detection.videoId, detection.duration));
+    empty.whisperCaptions = !subtitles && !!cues;
 
     // Domain first: it decides how clips are cut. User override > Gemini > keyword classifier.
     const meta = {

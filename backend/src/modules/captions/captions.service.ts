@@ -1,15 +1,89 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getYtDlpAntiBlockArgs } from "../../common/config/config.js";
+import { config, getYtDlpAntiBlockArgs } from "../../common/config/config.js";
 import { execFileAsync } from "../../common/utils/exec.util.js";
+import { isValidVideoId } from "../youtube/youtube-url.util.js";
 import { cleanCues, parseVtt } from "./caption-builder.util.js";
 import type { CaptionCue } from "./captions.types.js";
+
+/**
+ * Whisper runs at ~7x realtime on an M2 (59 min -> 8 min) and the analyze request waits for it.
+ * shortcut: longer videos (streams) skip Whisper; move transcription into a progress job if they need it.
+ */
+export const MAX_WHISPER_SECONDS = 90 * 60;
 
 /** Downloads and parses subtitle tracks. Shared by analysis (transcript) and render (burned-in captions). */
 export class CaptionsService {
   private static readonly CACHE_TTL_MS = 15 * 60 * 1000;
   private readonly cache = new Map<string, { at: number; cues: CaptionCue[] | null }>();
+  private readonly transcribing = new Map<string, Promise<CaptionCue[] | null>>();
+  readonly whisperEnabled: boolean;
+
+  constructor(
+    private readonly transcriptDir = config.transcriptDir,
+    private readonly whisperModel = config.whisperModel
+  ) {
+    this.whisperEnabled = existsSync(whisperModel);
+  }
+
+  /** A Whisper transcript saved by an earlier analysis, or null. Never transcribes. */
+  async savedTranscript(videoId: string): Promise<CaptionCue[] | null> {
+    if (!isValidVideoId(videoId)) return null;
+    const vtt = await readFile(join(this.transcriptDir, `${videoId}.vtt`), "utf-8").catch(() => null);
+    const cues = vtt ? cleanCues(parseVtt(vtt)) : [];
+    return cues.length > 0 ? cues : null;
+  }
+
+  /**
+   * For videos without subtitles: the saved transcript, else download the audio and run whisper.cpp
+   * (language auto-detected) and save its .vtt. Null when Whisper is off, the video is too long, or it fails.
+   */
+  async transcribeVideo(videoId: string, duration: number): Promise<CaptionCue[] | null> {
+    const saved = await this.savedTranscript(videoId);
+    if (saved || !this.whisperEnabled || !isValidVideoId(videoId) || duration > MAX_WHISPER_SECONDS) return saved;
+    let running = this.transcribing.get(videoId);
+    if (!running) {
+      running = this.runWhisper(videoId).finally(() => this.transcribing.delete(videoId));
+      this.transcribing.set(videoId, running);
+    }
+    return running;
+  }
+
+  private async runWhisper(videoId: string): Promise<CaptionCue[] | null> {
+    const tempDir = await mkdtemp(join(tmpdir(), "yt-whisper-"));
+    const started = Date.now();
+    try {
+      // Audio only on purpose: this is a transcript, never a clip. The smallest track is plenty for speech.
+      await execFileAsync(
+        "yt-dlp",
+        [...getYtDlpAntiBlockArgs(false), "--no-warnings", "-f", "wa/ba/b", "-o", join(tempDir, "audio.%(ext)s"), "--", `https://www.youtube.com/watch?v=${videoId}`],
+        { maxBuffer: 1024 * 1024 * 20 }
+      );
+      const audio = (await readdir(tempDir)).find((f) => f.startsWith("audio."));
+      if (!audio) return null;
+      const wav = join(tempDir, "audio.wav"); // whisper.cpp wants 16 kHz mono PCM
+      await execFileAsync("ffmpeg", ["-y", "-hide_banner", "-loglevel", "error", "-i", join(tempDir, audio), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav]);
+      // --max-len/--split-on-word: caption-sized cues on whisper's own word timings.
+      await execFileAsync(
+        "whisper-cli",
+        ["-m", this.whisperModel, "-f", wav, "-l", "auto", "-np", "--max-len", "40", "--split-on-word", "-ovtt", "-of", join(tempDir, "out")],
+        { maxBuffer: 1024 * 1024 * 50 }
+      );
+      const vtt = await readFile(join(tempDir, "out.vtt"), "utf-8");
+      await mkdir(this.transcriptDir, { recursive: true });
+      await writeFile(join(this.transcriptDir, `${videoId}.vtt`), vtt, "utf-8");
+      console.info(`[captions] Whisper transcribed ${videoId} in ${Math.round((Date.now() - started) / 1000)}s.`);
+      return this.savedTranscript(videoId);
+    } catch (err) {
+      // Not saved: the next analysis tries again.
+      console.warn(`[captions] Whisper transcription of ${videoId} failed:`, (err as Error).message);
+      return null;
+    } finally {
+      await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
 
   /** Cached for 15 minutes so analysis and the following render share one download. */
   async getCues(videoUrl: string, language: string): Promise<CaptionCue[] | null> {
