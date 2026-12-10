@@ -165,9 +165,8 @@ export function captionDisplayText(line: string): string {
     .trim();
 }
 
-/** Last line of a wrapped caption (reference: a podcast clipper's burned-in subtitles). */
-const CAPTION_ACCENT = "&H2B2BFF&"; // #FF2B2B as ASS BGR
-export const WORD_ENTER_MS = 250;
+// 250ms read as sluggish on fast speech; the entry is a snap, not a fade.
+export const WORD_ENTER_MS = 120;
 
 /**
  * One cue -> one Dialogue per word. The cue is laid out at its final position and each word appears
@@ -198,14 +197,13 @@ function captionWordEvents(cue: CaptionCue, maxChars: number, spread: number): s
     const enter = `{\\alpha&HFF&\\fsp${spread}\\t(0,${ms},0.5,\\alpha&H00&\\fsp0)}`;
     const text = lines
       .map((_, li) => {
-        const accent = lines.length > 1 && li === lines.length - 1 ? `{\\c${CAPTION_ACCENT}}` : "";
         const body = words
           .map((w, i) => (w.li !== li ? "" : (i < k ? "{\\alpha&H00&\\fsp0}" : i === k ? enter : hidden) + w.glyphs))
           .join("");
-        if (entering.li !== li) return accent + body;
+        if (entering.li !== li) return body;
         // Same glyphs at both ends; the space goes inside the line (libass trims spaces at line ends).
         const leftCopy = entering.glyphs.startsWith(" ") ? entering.glyphs.slice(1) + " " : entering.glyphs;
-        return `${accent}${enter.replace("\\alpha&H00&", "\\alpha&HFF&")}${leftCopy}${body}${hidden}${entering.glyphs}`;
+        return `${enter.replace("\\alpha&H00&", "\\alpha&HFF&")}${leftCopy}${body}${hidden}${entering.glyphs}`;
       })
       .join("\\N");
     return `Dialogue: 0,${formatAssTime(starts[k])},${formatAssTime(end)},Default,,0,0,0,,${text}`;
