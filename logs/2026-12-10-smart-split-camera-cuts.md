@@ -1,4 +1,4 @@
-# 2026-12-10: Smart 9:16 opening split no longer shows wall on camera cuts
+# 2026-12-10: Smart 9:16 opening split no longer shows wall on camera cuts; layout switches on the cut
 
 **Type:** Bug fix (follow-up to `2026-12-10-smart-crop-opening-split.md`, PR #17)
 **Docs touched:** PRD crop modes, AC-4.3a, TC-39, technical spec (`smart` crop, opening split)
@@ -29,6 +29,7 @@ When the split applies now:
 
 ## Files
 - `backend/src/modules/render/smart-crop.util.ts`
+- `backend/src/modules/render/face-detector.service.ts` (`sceneCuts`)
 - `backend/test/smart-crop.test.ts` (TC-39 rewritten: halves case, multi-camera regression, facecam, no face)
 
 ## Verification
@@ -37,6 +38,25 @@ When the split applies now:
   - **Layout:** with a 10s intro it equals the layout with the option off.
   - **Re-render:** the first 20s showed a face in every second of the intro (it was wall before).
 
+## Second fix in this change: switch on the camera cut
+**Bug:** the normal Smart layout (with the option off too) often switched a fraction of a second before a camera cut. In this slice, 8 switches were 0.1–0.4s early. For example, at 13.25s the crop switched to the wide-shot stack while the close-up was still on screen (the cut is at 13.625s), so a few frames showed the mic arm.
+
+**Root cause:**
+- Faces are sampled at 2 fps, and a switch was placed halfway between the two samples that differ.
+- A 2 fps sample can show a frame up to a quarter second after its nominal time, so the midpoint guess runs early.
+- Nothing knew where the actual cut was.
+
+**Fix:**
+- **`sceneCuts`** (`face-detector.service.ts`): a second ffmpeg pass, run alongside the face pass, finds cut times. It uses the scene score on a 320px copy, about 2s for a 74s slice. If it fails, it returns `[]`.
+- **`chooseSmartLayout`** takes the cuts. A switch lands on the cut between the two samples, nearest the midpoint. With no cut in that window (a pan, a slow change), it stays at the midpoint.
+
+**Verification:**
+- **Switch times:** on the same slice the switches now land on the cuts, at 13.63, 17.96, 30.92, 33.88, 39.5, 41, 61.42, 65.63 and 69s.
+- **Frames:** the frames one render frame before and after each switch show the right crop.
+- **Contact sheet:** a 2 fps contact sheet of the whole re-render has a person in every frame.
+- **Tests:** a new unit test covers snapping to a cut, the midpoint fallback, and a cut outside the window.
+- **Checks:** `pnpm test` 76/76.
+
 ## Known leftovers
-- **Early switch at camera cuts (not new):** the normal layout switches about half a second before some camera cuts. The switch lands halfway between two 2 fps samples, so in this slice one frame near 13s shows the mic arm. This happens with the option off too.
+- **Soft transitions:** a dissolve or fade may not reach the scene threshold. Those switches stay at the midpoint between samples.
 - **Multi-camera videos:** the option has little visible effect.

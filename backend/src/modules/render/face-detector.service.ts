@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import type { InferenceSession } from "onnxruntime-node";
 import { ROOT_DIR } from "../../common/config/config.js";
-import { streamRecords } from "../../common/utils/exec.util.js";
+import { execFileAsync, streamRecords } from "../../common/utils/exec.util.js";
 import {
   chooseSmartLayout,
   decodeYunet,
@@ -40,6 +40,7 @@ export class FaceDetectorService {
         "-vf", `fps=${SAMPLE_FPS},${scale},pad=${YUNET_SIZE}:${YUNET_SIZE}:0:0:black`,
         "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1",
       ];
+      const cuts = sceneCuts(videoPath);
       const frames: Box[][] = [];
       const flatness: FrameFlatness[] = [];
       const [contentW, contentH] = [Math.round(frame.width * k), Math.round(frame.height * k)];
@@ -61,12 +62,23 @@ export class FaceDetectorService {
           }))
         );
       }
-      return chooseSmartLayout(frames, SAMPLE_FPS, frame.width, frame.height, flatness, splitIntroSeconds);
+      return chooseSmartLayout(frames, SAMPLE_FPS, frame.width, frame.height, flatness, splitIntroSeconds, await cuts);
     } catch (err) {
       this.session = undefined; // retry the model load next time (e.g. a transient read error)
       console.warn("[smart-crop] Face detection failed, using blur_bg:", (err as Error).message);
       return null;
     }
+  }
+}
+
+/** Camera cut times (s) in the slice, from ffmpeg's scene score on a small copy; [] if that fails (the layout then switches between samples). */
+async function sceneCuts(videoPath: string): Promise<number[]> {
+  const args = ["-hide_banner", "-nostats", "-i", videoPath, "-an", "-vf", "scale=320:-2,select='gt(scene,0.3)',showinfo", "-f", "null", "-"];
+  try {
+    const { stderr } = await execFileAsync("ffmpeg", args, { maxBuffer: 1024 * 1024 * 20 });
+    return [...stderr.matchAll(/pts_time:([\d.]+)/g)].map((m) => Number(m[1]));
+  } catch {
+    return [];
   }
 }
 

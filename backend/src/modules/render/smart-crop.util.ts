@@ -137,7 +137,8 @@ export function chooseSmartLayout(
   width: number,
   height: number,
   flatness: FrameFlatness[] = [],
-  splitIntroSeconds = 0
+  splitIntroSeconds = 0,
+  cuts: number[] = []
 ): SmartLayout | null {
   const cropW = even(height * FOLLOW_ASPECT);
   if (cropW >= width) return null;
@@ -187,12 +188,19 @@ export function chooseSmartLayout(
     a.kind === b.kind && (a.kind === "stack" || Math.abs(a.cx - (b as { cx: number }).cx) < width * 0.1);
 
   // Segments: switch only when the change holds for 2 samples (one odd frame is a false detection or a
-  // flash cut); the switch lands halfway between the samples, closest to where the camera cut was.
+  // flash cut). The switch lands on the camera cut between the two samples (`cuts`, from ffmpeg's scene
+  // score); a 2 fps sample can show a frame up to half an interval after its nominal time, hence the window
+  // end. No cut there (a pan, a slow change): halfway between the samples.
+  const switchAt = (i: number) => {
+    const mid = (i - 0.5) / fps;
+    const cut = cuts.filter((c) => c >= (i - 1) / fps && c <= (i + 0.5) / fps).sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid))[0];
+    return round2(cut ?? mid);
+  };
   const segs: Array<{ start: number; keys: ReturnType<typeof toKey>[] }> = [{ start: 0, keys: [keys[0]] }];
   for (let i = 1; i < keys.length; i++) {
     const cur = segs[segs.length - 1];
     if (same(cur.keys[0], keys[i]) || !(keys[i + 1] && same(keys[i], keys[i + 1]))) cur.keys.push(keys[i]);
-    else segs.push({ start: round2((i - 0.5) / fps), keys: [keys[i]] });
+    else segs.push({ start: switchAt(i), keys: [keys[i]] });
   }
   const segments: SmartLayout["segments"] = segs.map((s) =>
     s.keys[0].kind === "stack"

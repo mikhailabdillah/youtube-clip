@@ -51,6 +51,15 @@ test("smart crop timeline: the crop follows camera cuts, ignores one odd frame, 
   assert.strictEqual(layout.reason, "crop follows the face (2 shots)");
 });
 
+test("smart crop timeline: a switch lands on the detected camera cut, else halfway between samples", () => {
+  const frames = [...Array.from({ length: 6 }, () => [host]), ...Array.from({ length: 6 }, () => [face(200, 300, 250, 300)])];
+  // Samples 5 (2.5s) and 6 (3.0s) differ: halfway is 2.75s; a cut at 3.125s (real numbers from r3r5n8yzIB4:
+  // the 2 fps sample can show a frame up to 0.25s later) wins; a cut outside the window is ignored.
+  assert.strictEqual(chooseSmartLayout(frames, 2, W, H)!.segments[1].start, 2.75);
+  assert.strictEqual(chooseSmartLayout(frames, 2, W, H, [], 0, [1.2, 3.125, 8])!.segments[1].start, 3.13);
+  assert.strictEqual(chooseSmartLayout(frames, 2, W, H, [], 0, [1.2, 3.4])!.segments[1].start, 2.75);
+});
+
 test("decodeYunet: score = sqrt(cls*obj), boxes from cell offsets, duplicates merged", () => {
   const outputs: Record<string, Float32Array> = {};
   for (const s of [8, 16, 32]) {
