@@ -302,11 +302,15 @@ YouTube auto-captions are rolling 2-line windows with inline word timings (`<00:
 5. **Escape:** `{` / `}` become `\{` / `\}` (libass renders them literally), `\` becomes `/`, line breaks become `\N`.
 
 ### 3.7 ASS Header & Colors
-`hexToAssColor("#RRGGBB" | "#RGB", fallback = "&H00FFFFFF")` returns `&H00BBGGRR` (BGR, opaque). The header uses `PlayResX: 1080`, `PlayResY: 1920`, `WrapStyle: 1`, `ScaledBorderAndShadow: yes` and:
+`hexToAssColor("#RRGGBB" | "#RGB", fallback = "&H00FFFFFF")` returns `&H00BBGGRR` (BGR, opaque). The header uses `PlayResX: 1080`, `PlayResY: 1920`, `WrapStyle: 2`, `ScaledBorderAndShadow: yes` and:
 ```text
 Style: Default,<font>,<size>,<primary>,&H000000FF,<outline>,&H80000000,-1,0,0,0,100,100,0,0,1,<outlineWidth>,2,2,80,80,<marginBottom>,1
 ```
 (bold, 2px shadow, Alignment 2 = bottom-center). Docker installs `fonts-liberation`, `fonts-dejavu-core`, `fonts-crosextra-carlito`; Neue Montreal (the default) and Montserrat are not packaged in Debian bookworm, so fontconfig falls back unless their font files are added.
+
+**Letters and numbers only.** Before wrapping, each caption line goes through `captionDisplayText`: sound labels in brackets (`[Musik]`) are removed, and every other symbol (punctuation, emoji, `♪`, `>>`) becomes a space, except `'`/`’`/`-` between letters or digits (`anak-anak`, `don't`) and `.`/`,` between digits (`15.000`). A cue with nothing left is not drawn. Analysis still sees the original cue text.
+
+**Word-by-word animation** (reference: a podcast clipper's burned-in subtitles). Each cue is wrapped as one text, ignoring the source's line breaks (rolling auto-captions split mid-sentence), by the builder (`balancedWrap`: fewest lines of about `(PlayResX − 160) / (0.45 × fontSize)` chars, filled evenly), so libass never re-wraps (`WrapStyle: 2`). A cue becomes one `Dialogue` per word: word *k* appears at `start + 0.85 × duration × (chars before k / total chars)` (VTT inline word timings are stripped, so time is shared by character count) and stays until the next word. In each event, earlier words are drawn normally, later words transparent (`\alpha&HFF&`), so the layout never changes. The entering word starts transparent with letter spacing `\fsp` = `0.5 × fontSize` and animates to opaque, spacing 0 over `min(250ms, time until the next word)` (`\t(0,ms,0.5,…)`, ease-out). Its line also carries an invisible copy of the word at each end (the left one with the same `\fsp` animation), which keeps the centered line's visible words in place while the spacing shrinks; the space sits inside the line because libass trims spaces at line ends. When a cue has 2+ lines, the last line is red `#FF2B2B` (`\c&H2B2BFF&`), like the reference's second line.
 
 ### 3.8 Summaries, Taxonomy & Pass 1 Scoring (`analysis.util.ts`)
 * **Transcript language:** `availableCaptionLanguages[0]` (the video's own language first). No track → scoring uses heat only, summaries fall back to chapter titles.

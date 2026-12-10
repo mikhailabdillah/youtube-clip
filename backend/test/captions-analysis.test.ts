@@ -23,7 +23,9 @@ import { buildPostCaption, cleanPostCaption } from "../src/modules/analysis/post
 import { buildSentences, cutAfter, splitAtThoughts } from "../src/modules/analysis/conversation.util.js";
 import { applyClipCaptions, applyRefinement, buildKnowledgeGraph, verifyGroundedClaims } from "../src/modules/analysis/grounding.util.js";
 import {
+  balancedWrap,
   buildClipAssFile,
+  captionDisplayText,
   buildHookTitleAss,
   channelTagText,
   hookTitleText,
@@ -109,7 +111,9 @@ test("TC-12 (v2.2 TC-03): cues for clip 40-80 are rebased to start at 00:00:00",
   assert.match(ass, /PlayResX: 1080\nPlayResY: 1920/);
   // Bottom-center (Alignment 2) with MarginV 340, default white Neue Montreal 80
   assert.match(ass, /Style: Default,Neue Montreal,80,&H00FFFFFF,&H000000FF,&H00000000,.*,1,5,2,2,80,80,340,1\n/);
-  assert.match(ass, /Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,So the market/);
+  // Word by word: the first word enters at 0, the cue's last word holds until the cue ends at 2s.
+  assert.match(ass, /Dialogue: 0,0:00:00.00,0:00:00.26,Default,,0,0,0,,.*\\t\(0,250,0.5,\\alpha&H00&\\fsp0\)\}So\{/);
+  assert.match(ass, /Dialogue: 0,0:00:00.78,0:00:02.00,Default,.*\{\\alpha&H00&\\fsp0\}So\{\\alpha&H00&\\fsp0\} the\{\\alpha&HFF&\\fsp40\\t/);
 });
 
 test("TC-13 (v2.2 TC-04): custom font, size and color land in the Style line", () => {
@@ -127,7 +131,49 @@ test("TC-14 (v2.2 TC-05): hexToAssColor converts RGB to BGR and falls back on ba
 
 test("spoken braces and line breaks cannot become libass override tags", () => {
   const ass = buildClipAssFile([{ start: 0, end: 1, text: "a {\\b1} b\nline two" }], DEFAULT_CAPTION_STYLE);
-  assert.ok(ass.includes(",,a \\{/b1\\} b\\Nline two"));
+  assert.ok(!ass.includes("{\\b1}") && !ass.includes("\\{"), "braces are symbols: dropped from captions");
+  assert.ok(ass.split("\n").filter((l) => l.startsWith("Dialogue:")).every((l) => !l.includes("\\N")), "short cue: one line");
+});
+
+test("captions show letters and numbers only: no symbols, emoji or sound labels", () => {
+  assert.strictEqual(
+    captionDisplayText("[Musik] >> Gaji 15.000, anak-anak gak sih?! 🔥 don't ♪ (50%) and/or"),
+    "Gaji 15.000 anak-anak gak sih don't 50 and or"
+  );
+  assert.strictEqual(captionDisplayText("Ternyata ini alasannya…"), "Ternyata ini alasannya");
+  assert.strictEqual(captionDisplayText("[Tepuk tangan] ♪♪"), "");
+  const ass = buildClipAssFile([{ start: 0, end: 1, text: "[Musik]" }, { start: 1, end: 2, text: "oke!" }], DEFAULT_CAPTION_STYLE);
+  const events = ass.split("\n").filter((l) => l.startsWith("Dialogue:"));
+  assert.strictEqual(events.length, 1, "a cue with nothing left to show is dropped");
+  assert.ok(events[0].endsWith("{\\alpha&HFF&\\fsp0}oke") && !events[0].includes("!"));
+});
+
+test("captions appear word by word: tracking-in entry, fixed layout, red last line", () => {
+  // A narrow frame wraps "one two three" into two lines (about 8 chars each at 80px).
+  const ass = buildClipAssFile([{ start: 1, end: 3, text: "one two\nthree" }], DEFAULT_CAPTION_STYLE, { width: 460, height: 1920 });
+  const events = ass.split("\n").filter((l) => l.startsWith("Dialogue:"));
+  assert.strictEqual(events.length, 3, "one event per word");
+  assert.deepStrictEqual(events.map((l) => l.split(",").slice(1, 3)), [
+    ["0:00:01.00", "0:00:01.43"],
+    ["0:00:01.43", "0:00:01.99"],
+    ["0:00:01.99", "0:00:03.00"],
+  ]);
+  const enter = "{\\alpha&HFF&\\fsp40\\t(0,250,0.5,\\alpha&H00&\\fsp0)}";
+  const [line1, line2] = events[1].split(",,").pop()!.split("\\N");
+  // "two" enters between invisible copies of itself (left one animated) so "one" stays put.
+  assert.strictEqual(line1, `{\\alpha&HFF&\\fsp40\\t(0,250,0.5,\\alpha&HFF&\\fsp0)}two {\\alpha&H00&\\fsp0}one${enter} two{\\alpha&HFF&\\fsp0} two`);
+  assert.strictEqual(line2, "{\\c&H2B2BFF&}{\\alpha&HFF&\\fsp0}three", "last line red, not spoken yet");
+  assert.ok(events[2].endsWith(`{\\c&H2B2BFF&}{\\alpha&HFF&\\fsp40\\t(0,250,0.5,\\alpha&HFF&\\fsp0)}three${enter}three{\\alpha&HFF&\\fsp0}three`));
+  // Long text is wrapped here, never by libass, so breaks don't move while words appear.
+  assert.match(ass, /WrapStyle: 2/);
+  const long = buildClipAssFile([{ start: 0, end: 4, text: "karena gua ngerasa hidup kosong banget" }], DEFAULT_CAPTION_STYLE);
+  assert.ok(long.includes("ngerasa\\N"), "balanced: karena gua ngerasa / hidup kosong banget");
+  // Source line breaks are ignored: one rolling cue "Ini dunia ada penciptanya\nenggak" makes two even lines.
+  const rolling = buildClipAssFile([{ start: 0, end: 3, text: "Ini dunia ada penciptanya\nenggak" }], DEFAULT_CAPTION_STYLE);
+  const rollingEvents = rolling.split("\n").filter((l) => l.startsWith("Dialogue:"));
+  assert.ok(rollingEvents.every((l) => l.split("\\N").length === 2) && rollingEvents.at(-1)!.includes(" ada\\N"));
+  assert.deepStrictEqual(balancedWrap("aa bb cc dd ee", 12), ["aa bb cc", "dd ee"]);
+  assert.ok(long.split("\n").filter((l) => l.startsWith("Dialogue:")).every((l) => l.split("\\N").length === 2));
 });
 
 test("TC-15/TC-16 (v2.2 TC-06/07): ass= only when captions exist, after the blur_bg overlay", () => {
