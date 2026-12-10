@@ -17,7 +17,7 @@ export interface CaptionStyleOptions {
   primaryColorHex: string; // CSS hex, e.g. "#FFFFFF" or "#FFE600"
   outlineColorHex: string; // Default: "#000000"
   outlineWidth: number; // Default: 5
-  marginBottom: number; // Default: 340 (clears Shorts/TikTok bottom UI)
+  marginBottom: number; // Default: 700 (just below the middle of the frame, clear of Shorts/TikTok bottom UI)
 }
 
 export const DEFAULT_CAPTION_STYLE: CaptionStyleOptions = {
@@ -28,7 +28,7 @@ export const DEFAULT_CAPTION_STYLE: CaptionStyleOptions = {
   primaryColorHex: "#FFFFFF",
   outlineColorHex: "#000000",
   outlineWidth: 5,
-  marginBottom: 340,
+  marginBottom: 700,
 };
 
 /** One subtitle cue in seconds. `text` may hold several lines separated by "\n". */

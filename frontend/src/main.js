@@ -14,7 +14,7 @@ const captionStyle = {
   primaryColorHex: "#FFFFFF",
   outlineColorHex: "#000000",
   outlineWidth: 5,
-  marginBottom: 340,
+  marginBottom: 700,
 };
 
 // DOM Elements

@@ -180,7 +180,7 @@ IDs in parentheses are the v2.2 brief's own TC numbers. v2.2 TC-01 = TC-01 here,
 
 ### TC-12: Default Burned-In Captions (v2.2 TC-03)
 * **Input:** video with English auto-subs, `clipStart = 40`, `clipEnd = 80`, default `captionStyle` (Neue Montreal, 80px, `#FFFFFF`).
-* **Expected:** `.ass` cues rebased to start at `0:00:00.00`; `Style:` line has `Alignment 2` and `MarginV 340`; the MP4 shows white bottom-center captions appearing word by word (one `Dialogue` per word, the entering word animating `\fsp` and `\alpha` back to 0; a 2+ line cue's last line red); the `.ass` file is gone afterwards. *(Automated: rebase + header. Manual: render in Docker and grab frames.)*
+* **Expected:** `.ass` cues rebased to start at `0:00:00.00`; `Style:` line has `Alignment 2` and `MarginV 700`; the MP4 shows white captions just below the middle of the frame building each sentence within ~0.5s of its start (one `Dialogue` per word, starting 60ms apart and all ending with the cue, pinned with the same `\an2\pos`; the word animating `\fsp`, `\blur` and `\alpha` back to 0 within 120ms; every line white); the `.ass` file is gone afterwards. *(Automated: rebase + header. Manual: render in Docker and grab frames.)*
 
 ### TC-13: Custom Font, Size & Color (v2.2 TC-04)
 * **Input:** `fontFamily = "DejaVu Serif"`, `fontSize = 80`, `primaryColorHex = "#FFE600"`.
