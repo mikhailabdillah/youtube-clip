@@ -50,8 +50,10 @@ This document defines the formal release and verification criteria for **Project
 
 ## AC-6: Burned-In Captions & Custom Styling (v2.2 AC-1.x)
 * **AC-6.1 (Extraction & Sync):** With `captionStyle.enabled = true` and a subtitle track, the MP4 shows burned-in captions timed to the source track (cues rebased so the clip starts at `00:00:00`; within ±0.25s of the subtitle timing). *(v2.2 AC-1.1)*
-* **AC-6.2 (Font):** A supported font name (`Liberation Sans`, `DejaVu Sans`, `Montserrat`, `DejaVu Serif`, `DejaVu Sans Mono`) is written exactly into the `.ass` `Style:` line. In Docker, every font except Montserrat is installed; Montserrat falls back through fontconfig unless its TTF is added. *(v2.2 AC-1.2)*
-* **AC-6.3 (Size):** Small `48`, Medium `64`, Large `80`, XL `96` set `Fontsize` on the `1080x1920` PlayRes. *(v2.2 AC-1.3)*
+* **AC-6.2 (Font):** A supported font name (`Neue Montreal`, `Liberation Sans`, `DejaVu Sans`, `Montserrat`, `DejaVu Serif`, `DejaVu Sans Mono`) is written exactly into the `.ass` `Style:` line. In Docker, every font except Neue Montreal and Montserrat is installed; those two fall back through fontconfig unless its TTF is added. *(v2.2 AC-1.2)*
+* **AC-6.3 (Size):** Normal `80` (default), Large `96`, Extra large `112` set `Fontsize` on the `1080x1920` PlayRes. *(v2.2 AC-1.3)*
+* **AC-6.9 (Word-by-word animation):** Caption words appear one at a time as the cue plays, each entering with wide letter spacing that closes up as it fades in (≤ 250ms); words already shown do not move; a caption of 2+ lines has its last line in red `#FF2B2B`.
+* **AC-6.10 (Clean text):** Burned-in captions contain no punctuation, emoji or other symbols and no bracketed sound labels (`[Musik]`); `anak-anak`, `don't` and `15.000` are kept as written.
 * **AC-6.4 (Color):** Any valid `#RRGGBB` converts to `&H00BBGGRR` (`#FFE600` → `&H0000E6FF`, `#00E5FF` → `&H00FFE500`) with a black 5px outline. *(v2.2 AC-1.4)*
 * **AC-6.5 (No-Caption Fallback):** No creator subtitles and no auto-captions (or an `ffmpeg` without libass) → the render completes without error as a clean, uncaptioned clip, and the job log says why. *(v2.2 AC-1.5)*
 * **AC-6.6 (Cleanup):** `.vtt`, `.ass`, `*_audio.aac` and `*_raw.mp4` are removed after the render finishes or fails. *(v2.2 AC-1.6)*

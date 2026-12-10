@@ -1,4 +1,5 @@
 export const SUPPORTED_CAPTION_FONTS = [
+  "Neue Montreal",
   "Liberation Sans",
   "DejaVu Sans",
   "Montserrat",
@@ -12,7 +13,7 @@ export interface CaptionStyleOptions {
   enabled: boolean;
   language: string; // e.g. "en", "id", "ja"
   fontFamily: SupportedCaptionFont;
-  fontSize: number; // Canvas-scaled px for 1080x1920 (default: 64)
+  fontSize: number; // Canvas-scaled px for 1080x1920 (default: 80)
   primaryColorHex: string; // CSS hex, e.g. "#FFFFFF" or "#FFE600"
   outlineColorHex: string; // Default: "#000000"
   outlineWidth: number; // Default: 5
@@ -22,8 +23,8 @@ export interface CaptionStyleOptions {
 export const DEFAULT_CAPTION_STYLE: CaptionStyleOptions = {
   enabled: true,
   language: "en",
-  fontFamily: "Liberation Sans",
-  fontSize: 64,
+  fontFamily: "Neue Montreal",
+  fontSize: 80,
   primaryColorHex: "#FFFFFF",
   outlineColorHex: "#000000",
   outlineWidth: 5,

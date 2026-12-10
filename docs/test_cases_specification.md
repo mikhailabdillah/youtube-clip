@@ -179,8 +179,8 @@ Automated coverage: `pnpm test` runs `backend/test/clip-pipeline.test.ts` (TC-01
 IDs in parentheses are the v2.2 brief's own TC numbers. v2.2 TC-01 = TC-01 here, v2.2 TC-02 = TC-03 (exact 82s case also in `captions-analysis.test.ts`), v2.2 TC-10 = TC-06, v2.2 TC-11 = TC-01 (exact `clip_1_intro_part-1_20261126092100.mp4` case also automated).
 
 ### TC-12: Default Burned-In Captions (v2.2 TC-03)
-* **Input:** video with English auto-subs, `clipStart = 40`, `clipEnd = 80`, default `captionStyle` (Liberation Sans, 64px, `#FFFFFF`).
-* **Expected:** `.ass` cues rebased to start at `0:00:00.00`; `Style:` line has `Alignment 2` and `MarginV 340`; the MP4 shows white bottom-center captions; the `.ass` file is gone afterwards. *(Automated: rebase + header. Manual: render in Docker and grab frames.)*
+* **Input:** video with English auto-subs, `clipStart = 40`, `clipEnd = 80`, default `captionStyle` (Neue Montreal, 80px, `#FFFFFF`).
+* **Expected:** `.ass` cues rebased to start at `0:00:00.00`; `Style:` line has `Alignment 2` and `MarginV 340`; the MP4 shows white bottom-center captions appearing word by word (one `Dialogue` per word, the entering word animating `\fsp` and `\alpha` back to 0; a 2+ line cue's last line red); the `.ass` file is gone afterwards. *(Automated: rebase + header. Manual: render in Docker and grab frames.)*
 
 ### TC-13: Custom Font, Size & Color (v2.2 TC-04)
 * **Input:** `fontFamily = "DejaVu Serif"`, `fontSize = 80`, `primaryColorHex = "#FFE600"`.

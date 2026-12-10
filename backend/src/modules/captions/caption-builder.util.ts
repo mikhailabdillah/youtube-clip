@@ -126,7 +126,7 @@ export function buildClipAssFile(
 ScriptType: v4.00+
 PlayResX: ${playRes.width}
 PlayResY: ${playRes.height}
-WrapStyle: 1
+WrapStyle: 2
 ScaledBorderAndShadow: yes
 
 [V4+ Styles]
@@ -137,9 +137,9 @@ Style: Default,${style.fontFamily},${style.fontSize},${primaryAss},&H000000FF,${
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 `;
 
-  const events = cues.map(
-    (c) => `Dialogue: 0,${formatAssTime(c.start)},${formatAssTime(c.end)},Default,,0,0,0,,${escapeAssText(c.text)}`
-  );
+  // Lines are wrapped here (WrapStyle 2) so they keep the same breaks while words appear.
+  const maxChars = Math.max(8, Math.floor((playRes.width - 160) / (style.fontSize * 0.45))); // Neue Montreal bold averages ~0.45em
+  const events = cues.flatMap((c) => captionWordEvents(c, maxChars, Math.round(style.fontSize * 0.5)));
   if (credit?.tag) {
     // Centered just below the Shorts/TikTok top bar (170px of 1920), above the captions' layer.
     const fontSize = Math.round(playRes.width * 0.028);
@@ -150,6 +150,66 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     }
   }
   return header + events.join("\n") + "\n";
+}
+
+/**
+ * Caption line as drawn: letters and numbers only. Sound labels ("[Musik]") go entirely; other symbols
+ * (punctuation, emoji, "♪", ">>") become spaces, except joiners inside words ("anak-anak", "don't") and
+ * separators inside numbers ("15.000").
+ */
+export function captionDisplayText(line: string): string {
+  return line
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/(?<=[\p{L}\p{N}])(['’-])(?=[\p{L}\p{N}])|(?<=\p{N})([.,])(?=\p{N})|[^\p{L}\p{M}\p{N}\s]/gu, (_m, joiner, separator) => joiner ?? separator ?? " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Last line of a wrapped caption (reference: a podcast clipper's burned-in subtitles). */
+const CAPTION_ACCENT = "&H2B2BFF&"; // #FF2B2B as ASS BGR
+export const WORD_ENTER_MS = 250;
+
+/**
+ * One cue -> one Dialogue per word. The cue is laid out at its final position and each word appears
+ * when it is (roughly) spoken, entering with wide letter spacing that closes up while it fades in.
+ * The rest of the cue is drawn transparent, so nothing moves. The entering word's line also gets an
+ * invisible copy of that word at each end (the left one animates like the word), which keeps the
+ * centered line's visible text in place while the spacing shrinks.
+ */
+function captionWordEvents(cue: CaptionCue, maxChars: number, spread: number): string[] {
+  // The source's own line breaks are dropped: rolling auto-captions split mid-sentence.
+  const lines = balancedWrap(captionDisplayText(cue.text), maxChars);
+  const words = lines.flatMap((line, li) => line.split(" ").map((word, wi) => ({ li, glyphs: (wi > 0 ? " " : "") + escapeAssText(word) })));
+  if (words.length === 0) return [];
+  // shortcut: VTT word timings are stripped in cleanLine, so reveals are spread by character count over
+  // the first 85% of the cue; keep the <hh:mm:ss.mmm> timings if words drift from the speech.
+  const total = words.reduce((n, w) => n + w.glyphs.length, 0);
+  const span = (cue.end - cue.start) * 0.85;
+  let chars = 0;
+  const starts = words.map((w) => {
+    const t = cue.start + (span * chars) / total;
+    chars += w.glyphs.length;
+    return t;
+  });
+  const hidden = "{\\alpha&HFF&\\fsp0}";
+  return words.map((entering, k) => {
+    const end = starts[k + 1] ?? cue.end;
+    const ms = Math.max(1, Math.min(WORD_ENTER_MS, Math.round((end - starts[k]) * 1000)));
+    const enter = `{\\alpha&HFF&\\fsp${spread}\\t(0,${ms},0.5,\\alpha&H00&\\fsp0)}`;
+    const text = lines
+      .map((_, li) => {
+        const accent = lines.length > 1 && li === lines.length - 1 ? `{\\c${CAPTION_ACCENT}}` : "";
+        const body = words
+          .map((w, i) => (w.li !== li ? "" : (i < k ? "{\\alpha&H00&\\fsp0}" : i === k ? enter : hidden) + w.glyphs))
+          .join("");
+        if (entering.li !== li) return accent + body;
+        // Same glyphs at both ends; the space goes inside the line (libass trims spaces at line ends).
+        const leftCopy = entering.glyphs.startsWith(" ") ? entering.glyphs.slice(1) + " " : entering.glyphs;
+        return `${accent}${enter.replace("\\alpha&H00&", "\\alpha&HFF&")}${leftCopy}${body}${hidden}${entering.glyphs}`;
+      })
+      .join("\\N");
+    return `Dialogue: 0,${formatAssTime(starts[k])},${formatAssTime(end)},Default,,0,0,0,,${text}`;
+  });
 }
 
 /** Hook headline (reference: a TikTok podcast clipper): yellow like the reference's highlighted line. */
@@ -175,6 +235,16 @@ export function wrapWords(text: string, maxChars: number): string[] {
     else lines.push(word);
   }
   return lines;
+}
+
+/** Fewest lines of at most `maxChars`, filled evenly (no one-word last line when it can be helped). */
+export function balancedWrap(text: string, maxChars: number): string[] {
+  const count = wrapWords(text, maxChars).length;
+  for (let width = Math.ceil(text.length / Math.max(1, count)); width < maxChars; width++) {
+    const lines = wrapWords(text, width);
+    if (lines.length <= count) return lines;
+  }
+  return wrapWords(text, maxChars);
 }
 
 /**
