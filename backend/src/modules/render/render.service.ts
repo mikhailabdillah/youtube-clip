@@ -71,7 +71,8 @@ export class RenderService {
     clipsToRender: ClipCandidate[],
     cropModeOverride?: CropMode,
     onProgress?: ProgressCallback,
-    captionStyle: CaptionStyleOptions = defaultCaptionStyleFor()
+    captionStyle: CaptionStyleOptions = defaultCaptionStyleFor(),
+    splitIntroSeconds = 0 // Smart 9:16: split screen for the first N seconds of each clip (0 = off)
   ): Promise<ProcessedVideoResult> {
     const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
 
@@ -117,7 +118,8 @@ export class RenderService {
           });
         },
           captions,
-          channelTag
+          channelTag,
+          splitIntroSeconds
         );
       } catch (err) {
         failures.push(`Clip ${i + 1}: ${(err as Error).message}`);

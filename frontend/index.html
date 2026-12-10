@@ -81,6 +81,15 @@
               <button type="button" class="chip crop-chip" data-crop="original" title="Keep original video aspect ratio and resolution (no 9:16 canvas)">Original Size</button>
               <button type="button" class="chip crop-chip" data-crop="center" title="Zoom in to fill 9:16 (crops video edges)">Crop 9:16 (Zoom)</button>
             </div>
+            <!-- Smart 9:16 only: fixed split screen at the start of each clip, no speaker detection there -->
+            <div class="option-group" id="split-intro-group">
+              <label class="switch-label">
+                <input type="checkbox" id="split-intro-enabled">
+                <span>Split screen for the first</span>
+              </label>
+              <input type="number" id="split-intro-seconds" class="number-input" min="1" max="60" step="1" value="10" inputmode="numeric" aria-label="Split screen length in seconds" disabled>
+              <span class="option-label">s</span>
+            </div>
           </div>
         </div>
       </section>

@@ -24,7 +24,11 @@ export class FaceDetectorService {
   private session?: Promise<InferenceSession>;
 
   /** Layout timeline for the slice, or null (no face, portrait source, or detection failed): use blur_bg. Never throws. */
-  async smartLayout(videoPath: string, frame: { width: number; height: number }): Promise<SmartLayout | null> {
+  async smartLayout(
+    videoPath: string,
+    frame: { width: number; height: number },
+    splitIntroSeconds = 0
+  ): Promise<SmartLayout | null> {
     try {
       const ort = await import("onnxruntime-node");
       const session = await (this.session ??= ort.InferenceSession.create(MODEL_PATH));
@@ -57,7 +61,7 @@ export class FaceDetectorService {
           }))
         );
       }
-      return chooseSmartLayout(frames, SAMPLE_FPS, frame.width, frame.height, flatness);
+      return chooseSmartLayout(frames, SAMPLE_FPS, frame.width, frame.height, flatness, splitIntroSeconds);
     } catch (err) {
       this.session = undefined; // retry the model load next time (e.g. a transient read error)
       console.warn("[smart-crop] Face detection failed, using blur_bg:", (err as Error).message);

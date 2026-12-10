@@ -84,11 +84,12 @@ export class VideoProcessorService {
     cropModeOverride?: CropMode,
     onStage?: (stage: RenderStage) => void,
     captions?: ClipCaptions,
-    channelTag?: string
+    channelTag?: string,
+    splitIntroSeconds = 0
   ): Promise<string> {
     if (this.activeRenders >= VideoProcessorService.MAX_CONCURRENT_RENDERS) onStage?.("queued");
     return this.withRenderSlot(() =>
-      this.renderClip(videoUrl, videoId, clip, cropModeOverride ?? config.cropMode, onStage, captions, channelTag)
+      this.renderClip(videoUrl, videoId, clip, cropModeOverride ?? config.cropMode, onStage, captions, channelTag, splitIntroSeconds)
     );
   }
 
@@ -99,7 +100,8 @@ export class VideoProcessorService {
     cropMode: CropMode,
     onStage?: (stage: RenderStage) => void,
     captions?: ClipCaptions,
-    channelTag?: string
+    channelTag?: string,
+    splitIntroSeconds = 0
   ): Promise<string> {
     const videoOutDir = join(config.outputDir, videoId);
     await mkdir(videoOutDir, { recursive: true });
@@ -159,7 +161,7 @@ export class VideoProcessorService {
       onStage?.("encoding");
       let layout: Layout = cropMode === "smart" ? "blur_bg" : cropMode;
       if (cropMode === "smart") {
-        const smart = await this.faceDetector.smartLayout(rawPath, frame);
+        const smart = await this.faceDetector.smartLayout(rawPath, frame, splitIntroSeconds);
         console.info(`[smart-crop] ${finalFilename}: ${smart?.reason ?? "no stable face, blur_bg"}`);
         if (smart) layout = smart;
       }

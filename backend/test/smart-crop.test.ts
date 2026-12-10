@@ -1,6 +1,7 @@
 import assert from "node:assert";
 import test from "node:test";
-import { chooseSmartLayout, classifyFrame, decodeYunet, flatnessOf, panelEdge, sharpnessIn, type Box, type SmartLayout } from "../src/modules/render/smart-crop.util.js";
+import { parseRenderDto } from "../src/modules/render/dto/render.dto.js";
+import { chooseSmartLayout, classifyFrame, decodeYunet, flatnessOf, halvesStack, panelEdge, sharpnessIn, type Box, type SmartLayout } from "../src/modules/render/smart-crop.util.js";
 import { buildVideoFilterArgs } from "../src/modules/render/video-processor.util.js";
 
 const face = (x: number, y: number, w: number, h: number): Box => ({ x, y, w, h, score: 0.9 });
@@ -145,4 +146,40 @@ test("smart crop measurements: Laplacian sharpness and flat-block share", () => 
   const f = flatnessOf(flatGray, size, 48, 48);
   assert.deepStrictEqual([f.left, f.mid, f.right, f.columns?.length], [1, 1, 1, 6]);
   assert.strictEqual(flatnessOf(checker, size, 48, 48).mid, 0);
+});
+
+test("TC-39: opening split screen for the first N seconds, then the detected layout", () => {
+  const halves = halvesStack(W, H);
+  assert.deepStrictEqual(halves, { top: { x: 0, y: 114, w: 960, h: 852 }, bottom: { x: 960, y: 114, w: 960, h: 852 } });
+
+  // Host followed; at 2 fps a 3s intro covers frames 0-5. Faces in those frames are ignored (the odd left
+  // face at frame 0 would otherwise move the crop), and the follow crop starts exactly at 3s.
+  const frames = [[face(100, 300, 250, 300)], ...Array.from({ length: 9 }, () => [host])];
+  const layout = chooseSmartLayout(frames, 2, W, H, [], 3)!;
+  assert.deepStrictEqual(layout.segments, [{ start: 0, kind: "stack" }, { start: 3, kind: "follow", x: 992 }]);
+  assert.deepStrictEqual(layout.stack, halves);
+  assert.strictEqual(layout.reason, "split screen for 3s, then crop follows the face (2 shots)");
+
+  // A clip with its own stack (facecam over gameplay) uses that stack for the intro, as one segment.
+  const cam = chooseSmartLayout(Array.from({ length: 10 }, () => [facecam]), 2, W, H, [], 3)!;
+  assert.deepStrictEqual(cam.segments, [{ start: 0, kind: "stack" }]);
+  assert.notDeepStrictEqual(cam.stack, halves);
+
+  // The whole clip inside the intro: split all of it. No face after the intro: blur_bg as before.
+  assert.deepStrictEqual(chooseSmartLayout([[], [host]], 2, W, H, [], 10)?.segments, [{ start: 0, kind: "stack" }]);
+  assert.strictEqual(chooseSmartLayout(Array.from({ length: 30 }, () => []), 2, W, H, [], 10), null);
+  // Off by default.
+  assert.deepStrictEqual(chooseSmartLayout(frames.slice(1), 2, W, H)?.segments, [{ start: 0, kind: "follow", x: 992 }]);
+});
+
+test("TC-39: render request clamps the split seconds and skips it for Games and Music", () => {
+  const body = (extra: object) => ({ videoId: "abcdefghijk", clips: [{ clipStart: 0, clipEnd: 30 }], ...extra });
+  assert.strictEqual(parseRenderDto(body({})).splitIntroSeconds, 0);
+  assert.strictEqual(parseRenderDto(body({ splitIntroSeconds: 10, domain: "podcast_talk" })).splitIntroSeconds, 10);
+  assert.strictEqual(parseRenderDto(body({ splitIntroSeconds: 999 })).splitIntroSeconds, 60);
+  assert.strictEqual(parseRenderDto(body({ splitIntroSeconds: "x" })).splitIntroSeconds, 0);
+  assert.strictEqual(parseRenderDto(body({ splitIntroSeconds: -5 })).splitIntroSeconds, 0);
+  assert.strictEqual(parseRenderDto(body({ splitIntroSeconds: 10, domain: "games" })).splitIntroSeconds, 0);
+  assert.strictEqual(parseRenderDto(body({ splitIntroSeconds: 10, domain: "music" })).splitIntroSeconds, 0);
+  assert.strictEqual(parseRenderDto(body({ splitIntroSeconds: 10, domain: "../x" })).splitIntroSeconds, 10);
 });
