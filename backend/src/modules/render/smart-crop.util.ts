@@ -123,19 +123,27 @@ export function classifyFrame(faces: Box[], width: number, height: number, flat?
 /**
  * Layout timeline from the faces of frames sampled every 1/`fps` seconds; null = no face anywhere
  * (or a source that is already portrait), so the caller falls back to blur_bg.
+ * `splitIntroSeconds` > 0: the clip opens with a split screen for that long, whoever talks; faces in
+ * those frames are ignored. The split is the clip's detected stack, else the left half over the right half.
  */
 export function chooseSmartLayout(
   frames: Box[][],
   fps: number,
   width: number,
   height: number,
-  flatness: FrameFlatness[] = []
+  flatness: FrameFlatness[] = [],
+  splitIntroSeconds = 0
 ): SmartLayout | null {
   const cropW = even(height * FOLLOW_ASPECT);
   if (cropW >= width) return null;
-  const shots = frames.map((faces, i) => classifyFrame(faces, width, height, flatness[i]));
+  const intro = Math.ceil(splitIntroSeconds * fps); // frame i is sampled at i / fps
+  const shots = frames.map((faces, i) => (i < intro ? null : classifyFrame(faces, width, height, flatness[i])));
   const first = shots.find((s) => s !== null);
-  if (!first) return null;
+  if (!first) {
+    // The whole clip fits in the split intro: split it all. Otherwise no face after it: blur_bg as usual.
+    if (intro === 0 || frames.length > intro) return null;
+    return { cropW, height: even(height), segments: [{ start: 0, kind: "stack" }], stack: halvesStack(width, height), reason: "split screen" };
+  }
 
   // One stack layout per clip (one ffmpeg chain): the more common of facecam / duo. Shots of the other
   // kind follow their biggest face instead.
@@ -173,12 +181,21 @@ export function chooseSmartLayout(
     if (same(cur.keys[0], keys[i]) || !(keys[i + 1] && same(keys[i], keys[i + 1]))) cur.keys.push(keys[i]);
     else segs.push({ start: round2((i - 0.5) / fps), keys: [keys[i]] });
   }
-  const segments = segs.map((s) =>
+  let segments: SmartLayout["segments"] = segs.map((s) =>
     s.keys[0].kind === "stack"
       ? { start: s.start, kind: "stack" as const }
       : { start: s.start, kind: "follow" as const, x: evenPos(clamp(median(s.keys.map((k) => (k as { cx: number }).cx)) - cropW / 2, 0, width - cropW)) }
   );
-  const kinds = new Set(segments.map((s) => s.kind));
+  const kinds = new Set(segments.map((s) => s.kind)); // detected kinds, before the intro split
+  if (splitIntroSeconds > 0) {
+    // The layout in effect when the intro ends continues from there; a stack just carries on.
+    const live = segments.filter((s) => s.start < splitIntroSeconds).at(-1)!;
+    segments = [
+      { start: 0, kind: "stack" },
+      ...(live.kind === "stack" || segments.some((s) => s.start === splitIntroSeconds) ? [] : [{ ...live, start: splitIntroSeconds }]),
+      ...segments.filter((s) => s.start >= splitIntroSeconds),
+    ];
+  }
   const reason =
     kinds.has("stack") && stackKind === "cam"
       ? panelSide
@@ -187,12 +204,24 @@ export function chooseSmartLayout(
       : kinds.has("stack")
         ? "two speakers, stacked"
         : "crop follows the face";
+  const introText = splitIntroSeconds > 0 ? `split screen for ${splitIntroSeconds}s, then ` : "";
   return {
     cropW,
     height: even(height),
     segments,
-    ...(kinds.has("stack") && { stack }),
-    reason: `${reason}${segments.length > 1 ? ` (${segments.length} shots)` : ""}`,
+    ...((kinds.has("stack") || splitIntroSeconds > 0) && { stack: stack ?? halvesStack(width, height) }),
+    reason: `${introText}${reason}${segments.length > 1 ? ` (${segments.length} shots)` : ""}`,
+  };
+}
+
+/** Left half of the frame over the right half, each the largest centered 9:8 rect that fits its half. */
+export function halvesStack(width: number, height: number): { top: Rect; bottom: Rect } {
+  const w = even(Math.min(width / 2, (height * 9) / 8));
+  const h = even(Math.min(height, (w * 8) / 9));
+  const y = evenPos((height - h) / 2);
+  return {
+    top: { x: evenPos((width / 2 - w) / 2), y, w, h },
+    bottom: { x: evenPos(width / 2 + (width / 2 - w) / 2), y, w, h },
   };
 }
 

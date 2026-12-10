@@ -8,6 +8,7 @@ import {
 import { HOOK_TRANSITIONS, type ClipCandidate } from "../../detection/detection.types.js";
 import { validHook } from "../../analysis/moments.util.js";
 import { cleanPostCaption } from "../../analysis/post-caption.util.js";
+import { DOMAINS, type Domain } from "../../analysis/analysis.types.js";
 import { isValidVideoId } from "../../youtube/youtube-url.util.js";
 
 const CROP_MODES: CropMode[] = ["smart", "blur_bg", "pad_black", "original", "center"];
@@ -18,7 +19,13 @@ export interface RenderDto {
   clips: ClipCandidate[];
   cropMode: CropMode;
   captionStyle: CaptionStyleOptions;
+  splitIntroSeconds: number; // Smart 9:16 opening split screen, whole seconds; 0 = off
 }
+
+/** Longest opening split screen a client may ask for. */
+export const MAX_SPLIT_INTRO_SECONDS = 60;
+/** No opening split for these domains: gameplay/performance footage keeps the detected facecam layout. */
+export const NO_SPLIT_INTRO_DOMAINS: readonly Domain[] = ["games", "music"];
 
 export interface ProcessDto {
   input: string;
@@ -59,7 +66,7 @@ export function parseCaptionStyle(raw: any): CaptionStyleOptions {
 
 /** Validates POST /api/v1/clips/render. Clip bounds come from the browser, so they are coerced before reaching yt-dlp/ffmpeg args. */
 export function parseRenderDto(body: any): RenderDto {
-  const { videoId, title, clips, cropMode, captionStyle } = body ?? {};
+  const { videoId, title, clips, cropMode, captionStyle, splitIntroSeconds, domain } = body ?? {};
   // videoId becomes a folder name: the regex also blocks path traversal ("../../x").
   if (!isValidVideoId(videoId) || !Array.isArray(clips) || clips.length === 0) {
     throw new BadRequestException("Invalid videoId or empty clips array");
@@ -102,6 +109,11 @@ export function parseRenderDto(body: any): RenderDto {
     clips: safeClips,
     cropMode: parseCropMode(cropMode),
     captionStyle: parseCaptionStyle(captionStyle),
+    // `domain` is the analyzed (or overridden) domain the UI shows; unknown values count as none.
+    splitIntroSeconds:
+      DOMAINS.includes(domain) && NO_SPLIT_INTRO_DOMAINS.includes(domain)
+        ? 0
+        : Math.min(MAX_SPLIT_INTRO_SECONDS, Math.max(0, Math.round(Number(splitIntroSeconds)) || 0)),
   };
 }
 

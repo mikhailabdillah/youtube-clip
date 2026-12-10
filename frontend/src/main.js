@@ -131,8 +131,29 @@ cropChips.forEach((chip) => {
     cropChips.forEach((c) => c.classList.remove("active"));
     chip.classList.add("active");
     selectedCropMode = chip.getAttribute("data-crop");
+    splitIntroGroup.hidden = selectedCropMode !== "smart";
   });
 });
+
+// Smart 9:16 opening split screen: the server clamps the seconds to 0..60 (0 = off).
+const splitIntroGroup = document.getElementById("split-intro-group");
+const splitIntroEnabled = document.getElementById("split-intro-enabled");
+const splitIntroSeconds = document.getElementById("split-intro-seconds");
+splitIntroEnabled.addEventListener("change", () => {
+  splitIntroSeconds.disabled = !splitIntroEnabled.checked;
+});
+// Not for gameplay/music videos (the server enforces the same list: NO_SPLIT_INTRO_DOMAINS).
+const NO_SPLIT_INTRO_DOMAINS = ["games", "music"];
+function updateSplitIntroForDomain(domain) {
+  const off = NO_SPLIT_INTRO_DOMAINS.includes(domain);
+  splitIntroEnabled.disabled = off;
+  splitIntroSeconds.disabled = off || !splitIntroEnabled.checked;
+  splitIntroGroup.title = off ? `Not used for ${DOMAIN_LABELS[domain]} videos` : "";
+}
+function selectedSplitIntroSeconds() {
+  if (selectedCropMode !== "smart" || !splitIntroEnabled.checked || splitIntroEnabled.disabled) return 0;
+  return Math.min(60, Math.max(1, Math.round(Number(splitIntroSeconds.value)) || 10));
+}
 
 // Domain override: re-scores with that domain's rubric (cached server-side per domain)
 const DOMAIN_LABELS = {
@@ -385,6 +406,7 @@ function renderPreview(data) {
   domainSelect.options[0].textContent = detected && !data.taxonomy.overridden ? `Auto · ${DOMAIN_LABELS[detected]}` : "Auto";
   domainSelect.value = selectedDomainOverride ?? "";
   domainSelect.title = data.taxonomy?.subTopic ? `Sub-topic: ${data.taxonomy.subTopic}` : "";
+  updateSplitIntroForDomain(detected);
   scoredByBadge.hidden = false;
   scoredByBadge.textContent = data.scoredBy === "gemini" ? "Scored by Gemini" : "Scored on transcript";
 
@@ -530,6 +552,8 @@ async function triggerRender() {
     title: currentInspectionData.title,
     cropMode: selectedCropMode,
     captionStyle: { ...captionStyle },
+    splitIntroSeconds: selectedSplitIntroSeconds(),
+    domain: currentInspectionData.taxonomy?.domain,
   };
   startRender(selectedClips);
 }

@@ -27,7 +27,8 @@ export class RenderController {
           dto.clips,
           dto.cropMode,
           onProgress,
-          dto.captionStyle
+          dto.captionStyle,
+          dto.splitIntroSeconds
         ),
       ]
     );

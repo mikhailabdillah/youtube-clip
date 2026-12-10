@@ -1083,6 +1083,28 @@ body {
   cursor: pointer;
 }
 
+.number-input {
+  width: 3.5rem;
+  padding: 0.3rem 0.4rem;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--surface-color);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.number-input:disabled {
+  opacity: 0.5;
+}
+
+.number-input:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
 .switch-label input {
   width: 18px;
   height: 18px;
