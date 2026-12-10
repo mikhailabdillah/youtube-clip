@@ -51,6 +51,15 @@ test("smart crop timeline: the crop follows camera cuts, ignores one odd frame, 
   assert.strictEqual(layout.reason, "crop follows the face (2 shots)");
 });
 
+test("smart crop timeline: a switch lands on the detected camera cut, else halfway between samples", () => {
+  const frames = [...Array.from({ length: 6 }, () => [host]), ...Array.from({ length: 6 }, () => [face(200, 300, 250, 300)])];
+  // Samples 5 (2.5s) and 6 (3.0s) differ: halfway is 2.75s; a cut at 3.125s (real numbers from r3r5n8yzIB4:
+  // the 2 fps sample can show a frame up to 0.25s later) wins; a cut outside the window is ignored.
+  assert.strictEqual(chooseSmartLayout(frames, 2, W, H)!.segments[1].start, 2.75);
+  assert.strictEqual(chooseSmartLayout(frames, 2, W, H, [], 0, [1.2, 3.125, 8])!.segments[1].start, 3.13);
+  assert.strictEqual(chooseSmartLayout(frames, 2, W, H, [], 0, [1.2, 3.4])!.segments[1].start, 2.75);
+});
+
 test("decodeYunet: score = sqrt(cls*obj), boxes from cell offsets, duplicates merged", () => {
   const outputs: Record<string, Float32Array> = {};
   for (const s of [8, 16, 32]) {
@@ -148,28 +157,31 @@ test("smart crop measurements: Laplacian sharpness and flat-block share", () => 
   assert.strictEqual(flatnessOf(checker, size, 48, 48).mid, 0);
 });
 
-test("TC-39: opening split screen for the first N seconds, then the detected layout", () => {
+test("TC-39: opening split screen only where each half shows a person", () => {
   const halves = halvesStack(W, H);
   assert.deepStrictEqual(halves, { top: { x: 0, y: 114, w: 960, h: 852 }, bottom: { x: 960, y: 114, w: 960, h: 852 } });
 
-  // Host followed; at 2 fps a 3s intro covers frames 0-5. Faces in those frames are ignored (the odd left
-  // face at frame 0 would otherwise move the crop), and the follow crop starts exactly at 3s.
-  const frames = [[face(100, 300, 250, 300)], ...Array.from({ length: 9 }, () => [host])];
-  const layout = chooseSmartLayout(frames, 2, W, H, [], 3)!;
-  assert.deepStrictEqual(layout.segments, [{ start: 0, kind: "stack" }, { start: 3, kind: "follow", x: 992 }]);
+  // Two people close enough for one crop: normally followed together; in a 3s intro (frames 0-5 at 2 fps)
+  // split into left over right, then the shared crop from the first sample after the intro.
+  const pair = [face(700, 300, 200, 250), face(1100, 300, 200, 250)];
+  const layout = chooseSmartLayout(Array.from({ length: 10 }, () => pair), 2, W, H, [], 3)!;
+  assert.deepStrictEqual(layout.segments, [{ start: 0, kind: "stack" }, { start: 2.75, kind: "follow", x: 568 }]);
   assert.deepStrictEqual(layout.stack, halves);
-  assert.strictEqual(layout.reason, "split screen for 3s, then crop follows the face (2 shots)");
+  assert.strictEqual(layout.reason, "split screen in the first 3s, crop follows the face (2 shots)");
+  assert.deepStrictEqual(chooseSmartLayout(Array.from({ length: 10 }, () => pair), 2, W, H)?.segments, [{ start: 0, kind: "follow", x: 568 }]);
 
-  // A clip with its own stack (facecam over gameplay) uses that stack for the intro, as one segment.
-  const cam = chooseSmartLayout(Array.from({ length: 10 }, () => [facecam]), 2, W, H, [], 3)!;
-  assert.deepStrictEqual(cam.segments, [{ start: 0, kind: "stack" }]);
-  assert.notDeepStrictEqual(cam.stack, halves);
+  // Multi-camera podcast (r3r5n8yzIB4): close-ups of one person, a wide shot with both later. The split
+  // rects come from the wide shot, so on the close-ups they would show wall: those frames are not split.
+  const left = face(250, 280, 200, 260);
+  const right = face(1250, 280, 200, 260);
+  const multicam = [...Array.from({ length: 8 }, () => [host]), ...Array.from({ length: 6 }, () => [left, right]), ...Array.from({ length: 6 }, () => [host])];
+  assert.deepStrictEqual(chooseSmartLayout(multicam, 2, W, H, [], 10), chooseSmartLayout(multicam, 2, W, H));
+  // The wide shot inside the intro is split (it already is without the option).
+  assert.strictEqual(chooseSmartLayout(multicam, 2, W, H, [], 10)!.segments.find((s) => s.start === 3.75)?.kind, "stack");
 
-  // The whole clip inside the intro: split all of it. No face after the intro: blur_bg as before.
-  assert.deepStrictEqual(chooseSmartLayout([[], [host]], 2, W, H, [], 10)?.segments, [{ start: 0, kind: "stack" }]);
+  // A facecam clip keeps its own stack; no face anywhere is still blur_bg.
+  assert.deepStrictEqual(chooseSmartLayout(Array.from({ length: 10 }, () => [facecam]), 2, W, H, [], 3)?.segments, [{ start: 0, kind: "stack" }]);
   assert.strictEqual(chooseSmartLayout(Array.from({ length: 30 }, () => []), 2, W, H, [], 10), null);
-  // Off by default.
-  assert.deepStrictEqual(chooseSmartLayout(frames.slice(1), 2, W, H)?.segments, [{ start: 0, kind: "follow", x: 992 }]);
 });
 
 test("TC-39: render request clamps the split seconds and skips it for Games and Music", () => {

@@ -97,10 +97,7 @@ type Shot =
 /** What one sampled frame shows; null = no usable face. */
 export function classifyFrame(faces: Box[], width: number, height: number, flat?: FrameFlatness): Shot | null {
   const cropW = height * FOLLOW_ASPECT;
-  const sharpest = Math.max(0, ...faces.map((f) => f.sharpness ?? 0));
-  const [main, second] = faces
-    .filter((f) => f.h >= height * 0.03 && (f.sharpness === undefined || f.sharpness >= sharpest * MIN_SHARPNESS_SHARE))
-    .sort((a, b) => b.w * b.h - a.w * a.h);
+  const [main, second] = people(faces, height);
   if (!main) return null;
   const cx = (b: Box) => b.x + b.w / 2;
   if (second && second.w * second.h >= 0.4 * main.w * main.h) {
@@ -126,24 +123,28 @@ export function classifyFrame(faces: Box[], width: number, height: number, flat?
  * `splitIntroSeconds` > 0: the clip opens with a split screen for that long, whoever talks; faces in
  * those frames are ignored. The split is the clip's detected stack, else the left half over the right half.
  */
+/** Faces that count as people, biggest first: not tiny, not out of focus (background, audience). */
+function people(faces: Box[], height: number): Box[] {
+  const sharpest = Math.max(0, ...faces.map((f) => f.sharpness ?? 0));
+  return faces
+    .filter((f) => f.h >= height * 0.03 && (f.sharpness === undefined || f.sharpness >= sharpest * MIN_SHARPNESS_SHARE))
+    .sort((a, b) => b.w * b.h - a.w * a.h);
+}
+
 export function chooseSmartLayout(
   frames: Box[][],
   fps: number,
   width: number,
   height: number,
   flatness: FrameFlatness[] = [],
-  splitIntroSeconds = 0
+  splitIntroSeconds = 0,
+  cuts: number[] = []
 ): SmartLayout | null {
   const cropW = even(height * FOLLOW_ASPECT);
   if (cropW >= width) return null;
-  const intro = Math.ceil(splitIntroSeconds * fps); // frame i is sampled at i / fps
-  const shots = frames.map((faces, i) => (i < intro ? null : classifyFrame(faces, width, height, flatness[i])));
+  const shots = frames.map((faces, i) => classifyFrame(faces, width, height, flatness[i]));
   const first = shots.find((s) => s !== null);
-  if (!first) {
-    // The whole clip fits in the split intro: split it all. Otherwise no face after it: blur_bg as usual.
-    if (intro === 0 || frames.length > intro) return null;
-    return { cropW, height: even(height), segments: [{ start: 0, kind: "stack" }], stack: halvesStack(width, height), reason: "split screen" };
-  }
+  if (!first) return null;
 
   // One stack layout per clip (one ffmpeg chain): the more common of facecam / duo. Shots of the other
   // kind follow their biggest face instead.
@@ -167,49 +168,61 @@ export function chooseSmartLayout(
   const toKey = (s: Shot) =>
     s.kind === stackKind ? { kind: "stack" as const } : { kind: "follow" as const, cx: s.kind === "follow" ? s.cx : big(s).x + big(s).w / 2 };
 
+  // Opening split: during the first seconds a frame is split whoever is talking, but only when each half
+  // shows a person (the clip's two-speaker stack, else left/right halves). A fixed split over a close-up
+  // camera cut would show wall; those frames keep the normal layout. A facecam stack already is a split.
+  const intro = stackKind === "cam" ? 0 : Math.ceil(splitIntroSeconds * fps); // frame i is sampled at i / fps
+  const split = stack ?? halvesStack(width, height);
+  const holds = (r: Rect, f: Box) => f.x + f.w / 2 >= r.x && f.x + f.w / 2 <= r.x + r.w && f.y + f.h / 2 >= r.y && f.y + f.h / 2 <= r.y + r.h;
+  const splitFits = (faces: Box[]) => {
+    const p = people(faces, height);
+    const top = p.find((f) => holds(split.top, f));
+    return !!top && p.some((f) => f !== top && holds(split.bottom, f));
+  };
+  const forced = frames.map((faces, i) => i < intro && splitFits(faces));
+
   // Frames without a face keep the previous layout (the first ones take the first face's).
   let last = toKey(first);
-  const keys = shots.map((s) => (last = s ? toKey(s) : last));
+  const keys = shots.map((s, i) => (last = forced[i] ? { kind: "stack" as const } : s ? toKey(s) : last));
   const same = (a: ReturnType<typeof toKey>, b: ReturnType<typeof toKey>) =>
     a.kind === b.kind && (a.kind === "stack" || Math.abs(a.cx - (b as { cx: number }).cx) < width * 0.1);
 
   // Segments: switch only when the change holds for 2 samples (one odd frame is a false detection or a
-  // flash cut); the switch lands halfway between the samples, closest to where the camera cut was.
+  // flash cut). The switch lands on the camera cut between the two samples (`cuts`, from ffmpeg's scene
+  // score); a 2 fps sample can show a frame up to half an interval after its nominal time, hence the window
+  // end. No cut there (a pan, a slow change): halfway between the samples.
+  const switchAt = (i: number) => {
+    const mid = (i - 0.5) / fps;
+    const cut = cuts.filter((c) => c >= (i - 1) / fps && c <= (i + 0.5) / fps).sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid))[0];
+    return round2(cut ?? mid);
+  };
   const segs: Array<{ start: number; keys: ReturnType<typeof toKey>[] }> = [{ start: 0, keys: [keys[0]] }];
   for (let i = 1; i < keys.length; i++) {
     const cur = segs[segs.length - 1];
     if (same(cur.keys[0], keys[i]) || !(keys[i + 1] && same(keys[i], keys[i + 1]))) cur.keys.push(keys[i]);
-    else segs.push({ start: round2((i - 0.5) / fps), keys: [keys[i]] });
+    else segs.push({ start: switchAt(i), keys: [keys[i]] });
   }
-  let segments: SmartLayout["segments"] = segs.map((s) =>
+  const segments: SmartLayout["segments"] = segs.map((s) =>
     s.keys[0].kind === "stack"
       ? { start: s.start, kind: "stack" as const }
       : { start: s.start, kind: "follow" as const, x: evenPos(clamp(median(s.keys.map((k) => (k as { cx: number }).cx)) - cropW / 2, 0, width - cropW)) }
   );
-  const kinds = new Set(segments.map((s) => s.kind)); // detected kinds, before the intro split
-  if (splitIntroSeconds > 0) {
-    // The layout in effect when the intro ends continues from there; a stack just carries on.
-    const live = segments.filter((s) => s.start < splitIntroSeconds).at(-1)!;
-    segments = [
-      { start: 0, kind: "stack" },
-      ...(live.kind === "stack" || segments.some((s) => s.start === splitIntroSeconds) ? [] : [{ ...live, start: splitIntroSeconds }]),
-      ...segments.filter((s) => s.start >= splitIntroSeconds),
-    ];
-  }
+  const stacked = segments.some((s) => s.kind === "stack");
   const reason =
-    kinds.has("stack") && stackKind === "cam"
+    stacked && stackKind === "cam"
       ? panelSide
         ? "speaker over screen panel"
         : "facecam over gameplay"
-      : kinds.has("stack")
+      : stacked && stackKind === "duo"
         ? "two speakers, stacked"
         : "crop follows the face";
-  const introText = splitIntroSeconds > 0 ? `split screen for ${splitIntroSeconds}s, then ` : "";
+  // Mention the intro only when it split a frame that would not have been anyway.
+  const introText = forced.some((f, i) => f && shots[i]?.kind !== stackKind) ? `split screen in the first ${splitIntroSeconds}s, ` : "";
   return {
     cropW,
     height: even(height),
     segments,
-    ...((kinds.has("stack") || splitIntroSeconds > 0) && { stack: stack ?? halvesStack(width, height) }),
+    ...(stacked && { stack: split }),
     reason: `${introText}${reason}${segments.length > 1 ? ` (${segments.length} shots)` : ""}`,
   };
 }
