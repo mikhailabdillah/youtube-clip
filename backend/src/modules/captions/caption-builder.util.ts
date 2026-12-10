@@ -139,7 +139,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
   // Lines are wrapped here (WrapStyle 2) so they keep the same breaks while words appear.
   const maxChars = Math.max(8, Math.floor((playRes.width - 160) / (style.fontSize * 0.45))); // Neue Montreal bold averages ~0.45em
-  const events = cues.flatMap((c) => captionWordEvents(c, maxChars, Math.round(style.fontSize * 0.5)));
+  // Word events overlap, so they are pinned (\pos) where the style's alignment and margin would put them.
+  const y = alignment === 2 ? playRes.height - style.marginBottom : style.marginBottom;
+  const anchor = `{\\an${alignment}\\pos(${Math.round(playRes.width / 2)},${y})}`;
+  const events = cues.flatMap((c) => captionWordEvents(c, maxChars, Math.round(style.fontSize * 0.5), anchor));
   if (credit?.tag) {
     // Centered just below the Shorts/TikTok top bar (170px of 1920), above the captions' layer.
     const fontSize = Math.round(playRes.width * 0.028);
@@ -165,48 +168,40 @@ export function captionDisplayText(line: string): string {
     .trim();
 }
 
-// 250ms read as sluggish on fast speech; the entry is a snap, not a fade.
+// Reference (r3r5n8yzIB4, stepped frame by frame): the whole sentence builds in ~0.3-0.5s from the cue
+// start, a word every 1-2 frames, each sharpening from a blur in 2-3 frames. Not paced to the speech.
+export const WORD_STAGGER_MS = 60;
 export const WORD_ENTER_MS = 120;
 
 /**
- * One cue -> one Dialogue per word. The cue is laid out at its final position and each word appears
- * when it is (roughly) spoken, entering with wide letter spacing that closes up while it fades in.
- * The rest of the cue is drawn transparent, so nothing moves. The entering word's line also gets an
+ * One cue -> one Dialogue per word, all ending with the cue. Word k's event starts k staggers after the
+ * cue and draws the whole laid-out cue with only word k visible, entering with wide letter spacing and
+ * a blur that close up while it fades in. Every event carries the same text at the same `\pos`, so the
+ * words line up and libass never stacks them as colliding events. The entering word's line also gets an
  * invisible copy of that word at each end (the left one animates like the word), which keeps the
  * centered line's visible text in place while the spacing shrinks.
  */
-function captionWordEvents(cue: CaptionCue, maxChars: number, spread: number): string[] {
+function captionWordEvents(cue: CaptionCue, maxChars: number, spread: number, anchor: string): string[] {
   // The source's own line breaks are dropped: rolling auto-captions split mid-sentence.
   const lines = balancedWrap(captionDisplayText(cue.text), maxChars);
   const words = lines.flatMap((line, li) => line.split(" ").map((word, wi) => ({ li, glyphs: (wi > 0 ? " " : "") + escapeAssText(word) })));
   if (words.length === 0) return [];
-  // shortcut: VTT word timings are stripped in cleanLine, so reveals are spread by character count over
-  // the first 85% of the cue; keep the <hh:mm:ss.mmm> timings if words drift from the speech.
-  const total = words.reduce((n, w) => n + w.glyphs.length, 0);
-  const span = (cue.end - cue.start) * 0.85;
-  let chars = 0;
-  const starts = words.map((w) => {
-    const t = cue.start + (span * chars) / total;
-    chars += w.glyphs.length;
-    return t;
-  });
-  const hidden = "{\\alpha&HFF&\\fsp0}";
+  // Long sentences in short cues: squeeze the build into the first 40% of the cue.
+  const stagger = Math.min(WORD_STAGGER_MS / 1000, ((cue.end - cue.start) * 0.4) / words.length);
+  const end = formatAssTime(cue.end);
+  const hidden = "{\\alpha&HFF&\\fsp0\\blur0}";
+  const enter = `{\\alpha&HFF&\\fsp${spread}\\blur6\\t(0,${WORD_ENTER_MS},0.5,\\alpha&H00&\\fsp0\\blur0)}`;
   return words.map((entering, k) => {
-    const end = starts[k + 1] ?? cue.end;
-    const ms = Math.max(1, Math.min(WORD_ENTER_MS, Math.round((end - starts[k]) * 1000)));
-    const enter = `{\\alpha&HFF&\\fsp${spread}\\t(0,${ms},0.5,\\alpha&H00&\\fsp0)}`;
     const text = lines
       .map((_, li) => {
-        const body = words
-          .map((w, i) => (w.li !== li ? "" : (i < k ? "{\\alpha&H00&\\fsp0}" : i === k ? enter : hidden) + w.glyphs))
-          .join("");
+        const body = words.map((w, i) => (w.li !== li ? "" : (i === k ? enter : hidden) + w.glyphs)).join("");
         if (entering.li !== li) return body;
         // Same glyphs at both ends; the space goes inside the line (libass trims spaces at line ends).
         const leftCopy = entering.glyphs.startsWith(" ") ? entering.glyphs.slice(1) + " " : entering.glyphs;
         return `${enter.replace("\\alpha&H00&", "\\alpha&HFF&")}${leftCopy}${body}${hidden}${entering.glyphs}`;
       })
       .join("\\N");
-    return `Dialogue: 0,${formatAssTime(starts[k])},${formatAssTime(end)},Default,,0,0,0,,${text}`;
+    return `Dialogue: 0,${formatAssTime(cue.start + k * stagger)},${end},Default,,0,0,0,,${anchor}${text}`;
   });
 }
 
