@@ -39,7 +39,7 @@ This document defines the formal release and verification criteria for **Project
   * `pad_black` centers the full frame on a black `1080x1920` canvas.
   * `center` mode crops the horizontal center (`ih*(9/16):ih`) and scales cleanly to `1080x1920`.
   * `original` keeps the source dimensions (rounded to even numbers).
-* **AC-4.3a (Smart Opening Split):** With Smart 9:16 and "Split screen for the first N s" on, the clip's first N seconds are a split screen (detected stack, else left half over right half) whoever is talking, and the detected layout starts at N s. With the option off, or for a `games`/`music` video, the layout is the same as without the option. *(TC-39)*
+* **AC-4.3a (Smart Opening Split):** With Smart 9:16 and "Split screen for the first N s" on, every frame in the clip's first N seconds that shows two people is a split screen (two-speaker stack, else left half over right half) whoever is talking; a frame showing one person keeps the normal crop (never a split of empty background), and after N s the detected layout continues. With the option off, or for a `games`/`music` video, the layout is the same as without the option. *(TC-39)*
 * **AC-4.5 (No Audio-Only Clips):** If `yt-dlp` can only deliver audio for a slice, that clip fails with a clear error, no MP4 is written for it, and the other selected clips still render.
 * **AC-4.4 (Temporary File Cleanup & Output Filename Format):** Every intermediate `*_raw.mp4` and `.ass` file is deleted after encoding (even if `ffmpeg` throws an error), and downloaded `.vtt` files are deleted right after parsing. Final clips strictly match the naming pattern **`clip_{N}_{chapter}_part-{N}_{datetime}.mp4`**, where:
   * First `{N}` is the 1-based global clip rank (`1..N`).
