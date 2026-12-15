@@ -118,6 +118,28 @@ function hookPill(clip) {
   return `<span class="calculated-cut-pill" title="Played first as a preview, then the full clip">Hook: ${formatSeconds(clip.hookStart)} (${clip.hookEnd - clip.hookStart}s)</span>`;
 }
 
+// Checklist rows: the hook pill doubles as a switch, so each clip renders with or without its hook. Keyed by
+// moment, so the same clip in Recommended and in All parts shares one switch.
+const hooklessMoments = new Set();
+
+function hookToggle(clip) {
+  if (typeof clip.hookStart !== "number" || typeof clip.hookEnd !== "number") return "";
+  const on = !hooklessMoments.has(momentKey(clip));
+  return `<button type="button" class="calculated-cut-pill hook-toggle" data-moment="${escapeHtml(momentKey(clip))}" aria-pressed="${on}"
+    data-on="Hook: ${formatSeconds(clip.hookStart)} (${clip.hookEnd - clip.hookStart}s)"
+    title="Hook: these seconds play first as a preview, then the full clip. Click to turn it on or off for this clip.">${on ? `Hook: ${formatSeconds(clip.hookStart)} (${clip.hookEnd - clip.hookStart}s)` : "Hook off"}</button>`;
+}
+
+function setHook(moment, on) {
+  if (on) hooklessMoments.delete(moment);
+  else hooklessMoments.add(moment);
+  for (const btn of document.querySelectorAll(".hook-toggle")) {
+    if (btn.dataset.moment !== moment) continue;
+    btn.setAttribute("aria-pressed", String(on));
+    btn.textContent = on ? btn.dataset.on : "Hook off";
+  }
+}
+
 // Chapter titles and video titles come from YouTube: escape before putting them in innerHTML.
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (ch) => (
@@ -344,6 +366,7 @@ async function inspectUrl(url, { refresh = false } = {}) {
 
     const data = await res.json();
     currentInspectionData = data;
+    hooklessMoments.clear();
     renderPreview(data);
   } catch (err) {
     if (err.name === "AbortError") return;
@@ -459,12 +482,16 @@ function buildSegmentItem(candidate, key, checked) {
         <span>${rawRangeText}</span>
         <span>•</span>
         <span class="calculated-cut-pill">Cut: ${escapeHtml(candidate.formattedRange)} (${candidate.duration}s)</span>
-        ${hookPill(candidate)}
+        ${hookToggle(candidate)}
       </div>
       ${candidate.reason ? `<div class="segment-reason">${escapeHtml(candidate.reason)}</div>` : ""}
     </div>
   `;
   item.querySelector(".segment-checkbox").addEventListener("change", updateSelectedClipsCount);
+  item.querySelector(".hook-toggle")?.addEventListener("click", (e) => {
+    e.preventDefault(); // inside the row's <label>: never tick the row's checkbox
+    setHook(e.currentTarget.dataset.moment, e.currentTarget.getAttribute("aria-pressed") !== "true");
+  });
   return item;
 }
 
@@ -515,12 +542,19 @@ function getSelectedClips() {
     if (list?.[Number(idx)]) selected.push(list[Number(idx)]);
   }
   const seen = new Set();
-  return selected.filter((c) => {
-    const key = momentKey(c);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  return selected
+    .filter((c) => {
+      const key = momentKey(c);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    // Hook switched off: render the clip without one.
+    .map((c) => {
+      if (!hooklessMoments.has(momentKey(c))) return c;
+      const { hookStart, hookEnd, hookTransition, ...rest } = c;
+      return rest;
+    });
 }
 
 function updateSelectedClipsCount() {

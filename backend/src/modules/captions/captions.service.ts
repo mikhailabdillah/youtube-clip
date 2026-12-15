@@ -13,6 +13,12 @@ import type { CaptionCue } from "./captions.types.js";
  * shortcut: longer videos (streams) skip Whisper; move transcription into a progress job if they need it.
  */
 export const MAX_WHISPER_SECONDS = 90 * 60;
+/**
+ * Audio for Whisper: the smallest ORIGINAL track first. Auto-dubbed videos carry dubbed tracks too (Arabic,
+ * Hindi...), and a bare `wa` picks one of those, so the transcript came out in the dub's language.
+ * yt-dlp ranks the original track language_preference 10; videos with one track fall through to wa/ba/b.
+ */
+export const WHISPER_AUDIO_FORMAT = "wa[language_preference>=10]/wa/ba/b";
 
 /** Downloads and parses subtitle tracks. Shared by analysis (transcript) and render (burned-in captions). */
 export class CaptionsService {
@@ -58,7 +64,7 @@ export class CaptionsService {
       // Audio only on purpose: this is a transcript, never a clip. The smallest track is plenty for speech.
       await execFileAsync(
         "yt-dlp",
-        [...getYtDlpAntiBlockArgs(false), "--no-warnings", "-f", "wa/ba/b", "-o", join(tempDir, "audio.%(ext)s"), "--", `https://www.youtube.com/watch?v=${videoId}`],
+        [...getYtDlpAntiBlockArgs(false), "--no-warnings", "-f", WHISPER_AUDIO_FORMAT, "-o", join(tempDir, "audio.%(ext)s"), "--", `https://www.youtube.com/watch?v=${videoId}`],
         { maxBuffer: 1024 * 1024 * 20 }
       );
       const audio = (await readdir(tempDir)).find((f) => f.startsWith("audio."));

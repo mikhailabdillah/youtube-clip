@@ -207,16 +207,20 @@ function captionWordEvents(cue: CaptionCue, maxChars: number, spread: number, an
 
 /** Hook headline (reference: a TikTok podcast clipper): yellow like the reference's highlighted line. */
 const HOOK_TITLE_YELLOW = "&H00D4FF&"; // #FFD400 as ASS BGR
-const HOOK_TITLE_FONT = "Liberation Sans"; // packaged in the Docker image; fontconfig falls back elsewhere
+// Condensed bold like the reference. macOS has Arial Narrow; in Docker, fontconfig's metric aliases map it to
+// Liberation Sans Narrow (fonts-liberation).
+const HOOK_TITLE_FONT = "Arial Narrow";
+const HOOK_PILL_FONT = "Liberation Sans"; // textWidthEm estimates this regular width for the pill
 
-/** Post caption -> headline text: hashtags and emoji-like symbols removed, single spaces, uppercase. */
+/**
+ * Post caption -> headline text, uppercase: hashtags and part markers ("(Part 1/3)", from chapter-title
+ * captions) removed, then letters and numbers only, like the burned-in captions (`captionDisplayText`).
+ */
 export function hookTitleText(postCaption: string): string {
-  return postCaption
+  const text = postCaption
     .replace(/#[\p{L}\p{N}_]+/gu, " ")
-    .replace(/[^\p{L}\p{N}\s.,!?'"%:()\-]/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toUpperCase();
+    .replace(/[([]?\s*\bpart\s*\d+\s*(?:\/|of|dari)\s*\d+\s*[)\]]?/giu, " ");
+  return captionDisplayText(text).toUpperCase();
 }
 
 /** Greedy word wrap at `maxChars` per line. */
@@ -268,19 +272,21 @@ function channelPillEvents(tag: string, cx: number, cy: number, fontSize: number
   const path = `m ${r} 0 l ${w - r} 0 b ${w - r + k} 0 ${w} ${r - k} ${w} ${r} b ${w} ${r + k} ${w - r + k} ${h} ${w - r} ${h} l ${r} ${h} b ${r - k} ${h} 0 ${r + k} 0 ${r} b 0 ${r - k} ${r - k} 0 ${r} 0`;
   return [
     `{\\an5\\pos(${cx},${cy})\\p1\\bord0\\shad0\\c${HOOK_TITLE_YELLOW}}${path}{\\p0}`,
-    `{\\an5\\pos(${cx},${cy})\\fn${HOOK_TITLE_FONT}\\b1\\fs${fontSize}\\bord0\\shad0\\c&H000000&}${escapeAssText(tag)}`,
+    `{\\an5\\pos(${cx},${cy})\\fn${HOOK_PILL_FONT}\\b1\\fs${fontSize}\\bord0\\shad0\\c&H000000&}${escapeAssText(tag)}`,
   ];
 }
 
 /** Share of the frame height the hook's video keeps on top; the rest is the dark headline area (reference: ~80/20). */
 export const HOOK_VIDEO_SHARE = 0.8;
+/** Bottom share of the frame the headline stays out of (the platforms' caption and buttons): 365px of 1920. */
+export const HOOK_BOTTOM_SHARE = 0.19;
 const HOOK_GLOW = "&H003A4D&"; // dark gold #4D3A00 (ASS BGR), the warm tint at the bottom of the reference
 
 /**
  * `.ass` for the hook preview, laid out like the reference: the video fills the top HOOK_VIDEO_SHARE (the
  * render crops it there and pads black below), a gradient fades the video's bottom edge into the dark text
  * area with a warm glow at the very bottom, and the headline (bold, uppercase, white with an outline) is
- * centered both ways in that area. The second-to-last line (the last when there are two) is yellow. With
+ * centered in that area above the bottom HOOK_BOTTOM_SHARE. The second-to-last line (the last when there are two) is yellow. With
  * `channelTag`, a yellow pill crediting the source channel sits under the headline. Shown from the first
  * frame (no fade-in: players and platforms use frame 1 as the cover).
  */
@@ -291,11 +297,11 @@ export function buildHookTitleAss(
   channelTag = ""
 ): string {
   const { width: w, height: h } = playRes;
-  let size = Math.round(w * 0.068);
-  let lines = wrapWords(text, 18);
+  let size = Math.round(w * 0.074);
+  let lines = balancedWrap(text, 20);
   if (lines.length > 4) {
-    size = Math.round(w * 0.056);
-    lines = wrapWords(text, 23);
+    size = Math.round(w * 0.06);
+    lines = balancedWrap(text, 25);
   }
   if (lines.length > 5) lines = [...lines.slice(0, 4), `${lines[4].replace(/[.,!?]*$/, "")}…`];
   const yellow = lines.length >= 3 ? lines.length - 2 : lines.length === 2 ? 1 : -1;
@@ -303,14 +309,18 @@ export function buildHookTitleAss(
   const end = formatAssTime(durationSeconds);
   const dialogue = (layer: number, text: string) => `Dialogue: ${layer},0:00:00.00,${end},Hook,,0,0,0,,${text}`;
   const videoBottom = Math.round(h * HOOK_VIDEO_SHARE);
-  // The headline (+ the tag's pill) is centered both ways in the band below the video, kept 40px off the bottom.
-  const bandCenter = (videoBottom + h) / 2;
+  // The headline (+ the tag's pill) is centered in the band below the video, clear of the bottom 19% where
+  // TikTok/Reels put their caption and buttons.
+  const bottom = h - Math.round(h * HOOK_BOTTOM_SHARE);
+  const bandCenter = (videoBottom + bottom) / 2;
   const textH = lines.length * size * 1.15;
-  const tagSize = Math.round(w * 0.035);
+  const tagSize = Math.round(w * 0.04);
   const pillH = pillHeight(tagSize);
-  const gap = Math.round(size * 0.35);
+  const gap = Math.round(size * 0.8); // reference: a clear gap between the headline and the pill
   const blockH = textH + (channelTag ? gap + pillH : 0);
-  const top = Math.min(bandCenter - blockH / 2, h - 40 - blockH);
+  const top = Math.min(bandCenter - blockH / 2, bottom - blockH);
+  // The solid dark area starts at the headline's top when a tall headline reaches over the video.
+  const darkTop = Math.min(videoBottom - 90, Math.round(top));
   const textY = Math.round(top + textH / 2);
   const cx = Math.round(w / 2);
   const tag = channelTag
@@ -331,12 +341,12 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Hook,${HOOK_TITLE_FONT},${size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,3,8,40,40,0,1
+Style: Hook,${HOOK_TITLE_FONT},${size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2.5,2,8,40,40,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-${dialogue(0, rect(Math.round(videoBottom - h * 0.1), "&H000000&", "&H80&", 80))}
-${dialogue(0, rect(videoBottom - 90, "&H000000&", "&H00&", 40))}
+${dialogue(0, rect(Math.round(darkTop + 90 - h * 0.1), "&H000000&", "&H80&", 80))}
+${dialogue(0, rect(darkTop, "&H000000&", "&H00&", 40))}
 ${dialogue(0, rect(Math.round(h * 0.88), HOOK_GLOW, "&H30&", 120))}
 ${dialogue(1, `{\\an5\\pos(${cx},${textY})}${body}`)}${tag}
 `;
@@ -356,7 +366,10 @@ export function listCaptionLanguages(
     .filter((k) => k.endsWith("-orig"))
     .map((k) => k.slice(0, -"-orig".length));
   const langs = [...new Set([...manual, ...auto])];
-  const preferred = videoLanguage ? langs.find((l) => l === videoLanguage || l.startsWith(`${videoLanguage}-`)) : undefined;
+  // Uploaders tag a region ("en-US") while YouTube keys the tracks by language ("en"): fall back to the base code.
+  const base = videoLanguage?.split("-")[0];
+  const matches = (code?: string) => (l: string) => !!code && (l === code || l.startsWith(`${code}-`));
+  const preferred = langs.find(matches(videoLanguage)) ?? langs.find(matches(base));
   return preferred ? [preferred, ...langs.filter((l) => l !== preferred)] : langs;
 }
 

@@ -199,6 +199,12 @@ test("listCaptionLanguages: creator subs + original auto track, video language f
     ["id", "en"]
   );
   assert.deepStrictEqual(listCaptionLanguages(undefined, undefined, "en"), []);
+  // Auto-dubbed video (2Bw2W8qjvoQ): one "-orig" track per dub, the uploader's "en-US" matches the original's "en".
+  // It used to fall back to the first key, so analysis read the Arabic dub's captions.
+  assert.deepStrictEqual(
+    listCaptionLanguages(undefined, { "ar-orig": [], "bn-orig": [], "en-orig": [], "id-orig": [] }, "en-US"),
+    ["en", "ar", "bn", "id"]
+  );
 });
 
 test("parseCaptionStyle allowlists font + language and clamps numbers", () => {
@@ -1013,7 +1019,10 @@ test("TC-32: every recommended clip gets Gemini's caption and hook, checked like
 
 test("TC-33: hook headline = post caption without hashtags, over a dark gradient, burned into the hook only", () => {
   const text = hookTitleText("Gaji 15 juta tapi makan harus pakai paylater!! Ternyata ini alasannya.. #paylater #shorts 🔥");
-  assert.strictEqual(text, "GAJI 15 JUTA TAPI MAKAN HARUS PAKAI PAYLATER!! TERNYATA INI ALASANNYA..");
+  // Letters and numbers only, like the burned-in captions; part markers from chapter-title captions dropped.
+  assert.strictEqual(text, "GAJI 15 JUTA TAPI MAKAN HARUS PAKAI PAYLATER TERNYATA INI ALASANNYA");
+  assert.strictEqual(hookTitleText("AI: Bubble atau Peluang? (Part 1/3) #finance"), "AI BUBBLE ATAU PELUANG");
+  assert.strictEqual(hookTitleText("Rp 15.000/hari, anak-anak suka (part 2 of 4)"), "RP 15.000 HARI ANAK-ANAK SUKA");
   assert.deepStrictEqual(wrapWords("AB CD EF", 5), ["AB CD", "EF"]);
   const ass = buildHookTitleAss(text, 11);
   const dialogue = ass.split("\n").filter((l) => l.startsWith("Dialogue:"));
@@ -1021,10 +1030,18 @@ test("TC-33: hook headline = post caption without hashtags, over a dark gradient
   assert.ok(dialogue.every((l) => l.includes(",0:00:00.00,0:00:11.00,")), "shown from the first frame to the end of the hook");
   assert.ok(!ass.includes("\\fad"), "no fade-in: frame 1 (the cover) shows the headline");
   assert.ok(dialogue[2].includes("\\c&H003A4D&"), "warm gold glow at the bottom");
-  // Centered both ways in the band below the video (1536–1920).
-  assert.ok(dialogue[3].includes("{\\an5\\pos(540,1728)}"));
-  // A short shadow: the soft gradient starts 10% of the height above the video's bottom edge (was 22%).
-  assert.ok(dialogue[0].includes("\\pos(-300,1344)"));
+  // Above the bottom 19% (y 1555) like the user's reference: the platforms' caption and buttons sit there
+  // (was 40px off the bottom, centered at 1728). This 4-line headline reaches over the video, ending at 1555.
+  assert.ok(dialogue[3].includes("{\\an5\\pos(540,1371)}"));
+  // The solid dark area starts at the headline's top; the soft gradient 10% of the height above that.
+  assert.ok(dialogue[0].includes("\\pos(-300,1085)"));
+  assert.ok(ass.includes("Style: Hook,Arial Narrow,80,"), "condensed bold like the reference");
+  // A tall headline (5 lines + the channel pill) reaches over the video: the solid dark area moves up with it.
+  const tall = buildHookTitleAss(hookTitleText("AI bisa bobol Bitcoin di masa depan? Simak bahaya keamanan siber yang mengintai aset digital kita."), 11, undefined, "@nizarmonza")
+    .split("\n").filter((l) => l.startsWith("Dialogue:"));
+  const tallY = (l: string) => Number(/\\pos\(-?\d+,(\d+)\)/.exec(l)![1]);
+  assert.strictEqual(tallY(tall[1]), 1055, "solid dark area starts at the headline's top");
+  assert.ok(tallY(tall[5]) + 37 <= 1555, "the channel pill stays above the bottom 19%");
   const lines = dialogue[3].split(",,").pop()!.replace(/^\{[^}]*\}/, "").split("\\N");
   assert.ok(lines.length >= 3 && lines.length <= 5);
   // The second-to-last line is yellow, like the reference ("HARUS PAKE PAYLATER!!" above "TERNYATA INI ALASANNYA..").
@@ -1058,7 +1075,7 @@ test("TC-35: the source channel is credited: a yellow pill under the hook headli
   assert.ok(label.endsWith("\\c&H000000&}Suli \\{Selalu\\}"), "black text, YouTube text escaped");
   // Headline moves up to make room; the pill sits below it, inside the frame.
   const y = (l: string) => Number(/\\pos\(540,(\d+)\)/.exec(l)![1]);
-  assert.ok(y(tagged[3]) < y(plain[3]) && y(pill) > y(tagged[3]) && y(pill) < 1920 - 40);
+  assert.ok(y(tagged[3]) < y(plain[3]) && y(pill) > y(tagged[3]) && y(pill) + 37 <= 1555);
   assert.strictEqual(y(pill), y(label));
 
   // Clips without a headline: a smaller pill at the top of the captions file, for the whole clip, above the captions.
