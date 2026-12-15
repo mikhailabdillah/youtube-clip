@@ -474,6 +474,28 @@ body {
   font-weight: 500;
 }
 
+/* Checklist hook pill as an on/off switch */
+.hook-toggle {
+  border: 1px solid transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.hook-toggle:hover {
+  border-color: var(--accent-blue);
+}
+
+.hook-toggle:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 2px;
+}
+
+.hook-toggle[aria-pressed="false"] {
+  background-color: transparent;
+  border-color: var(--text-tertiary);
+  color: var(--text-tertiary);
+}
+
 /* Empty State (FR-4) */
 .preview-empty-state {
   text-align: center;
