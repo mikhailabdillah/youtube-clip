@@ -16,10 +16,11 @@
      at 4% of the width, 0.8 x the headline size below it;
    - when a tall headline starts above the black area, the opaque dark rectangle (and the gradient over it)
      moves up with it, so the text never sits on bright video.
-   - **Symbols:** the headline went through its own cleaner that kept `: ? ! ( ) / %`-style punctuation, and
-     a chapter-title caption showed as `AI: BUBBLE ATAU PELUANG? (PART 1 3)`. `hookTitleText` now drops part
-     markers (`(Part 1/3)`, `(part 2 of 4)`) and uses `captionDisplayText`, the letters-and-numbers rule the
-     user asked for on captions (2026-12-09): `AI BUBBLE ATAU PELUANG`.
+   - **Symbols:** the headline cleaner kept most punctuation but not `/`, so a chapter-title caption showed
+     as `AI: BUBBLE ATAU PELUANG? (PART 1 3)`. A first fix made it letters and numbers only like the captions;
+     the user then asked to keep the caption exactly as written. `hookTitleText` now removes only hashtags
+     and emoji/pictographs and keeps all punctuation: `AI: BUBBLE ATAU PELUANG? (PART 1/3)`. Burned-in
+     captions keep their letters-and-numbers rule (2026-12-09).
 2. **Hook on/off per clip.** In the analysis checklist, each row's "Hook: mm:ss (Ns)" pill is now a button
    (`aria-pressed`). Off ("Hook off"), the render request leaves out `hookStart`/`hookEnd`/`hookTransition`
    for that clip, so it renders as the clip alone (no hook, no headline; the channel pill goes to the top as
@@ -43,7 +44,7 @@
      track (`140-20`, checked with yt-dlp).
 
 ## Files touched
-- `backend/src/modules/captions/caption-builder.util.ts`: `hookTitleText` cleaning, `HOOK_BOTTOM_SHARE`, font, size, wrap, gap and dark area in `buildHookTitleAss`; base-code match in `listCaptionLanguages`
+- `backend/src/modules/captions/caption-builder.util.ts`: `hookTitleText` keeps punctuation, `HOOK_BOTTOM_SHARE`, font, size, wrap, gap and dark area in `buildHookTitleAss`; base-code match in `listCaptionLanguages`
 - `backend/src/modules/captions/captions.service.ts`: `WHISPER_AUDIO_FORMAT`
 - `backend/test/captions-analysis.test.ts`: TC-33 / TC-35 positions, tall-headline case, auto-dubbed language list
 - `frontend/src/main.js`, `frontend/src/style.css`: hook switch

@@ -213,14 +213,16 @@ const HOOK_TITLE_FONT = "Arial Narrow";
 const HOOK_PILL_FONT = "Liberation Sans"; // textWidthEm estimates this regular width for the pill
 
 /**
- * Post caption -> headline text, uppercase: hashtags and part markers ("(Part 1/3)", from chapter-title
- * captions) removed, then letters and numbers only, like the burned-in captions (`captionDisplayText`).
+ * Post caption -> headline text, uppercase, written as the caption: hashtags and emoji/pictographs removed,
+ * punctuation kept (`AI: Bubble atau Peluang? (Part 1/3)` stays whole; it used to drop the `/`).
  */
 export function hookTitleText(postCaption: string): string {
-  const text = postCaption
+  return postCaption
     .replace(/#[\p{L}\p{N}_]+/gu, " ")
-    .replace(/[([]?\s*\bpart\s*\d+\s*(?:\/|of|dari)\s*\d+\s*[)\]]?/giu, " ");
-  return captionDisplayText(text).toUpperCase();
+    .replace(/[^\p{L}\p{M}\p{N}\p{P}\s$%+=&@]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
 }
 
 /** Greedy word wrap at `maxChars` per line. */

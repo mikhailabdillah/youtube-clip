@@ -1019,10 +1019,10 @@ test("TC-32: every recommended clip gets Gemini's caption and hook, checked like
 
 test("TC-33: hook headline = post caption without hashtags, over a dark gradient, burned into the hook only", () => {
   const text = hookTitleText("Gaji 15 juta tapi makan harus pakai paylater!! Ternyata ini alasannya.. #paylater #shorts 🔥");
-  // Letters and numbers only, like the burned-in captions; part markers from chapter-title captions dropped.
-  assert.strictEqual(text, "GAJI 15 JUTA TAPI MAKAN HARUS PAKAI PAYLATER TERNYATA INI ALASANNYA");
-  assert.strictEqual(hookTitleText("AI: Bubble atau Peluang? (Part 1/3) #finance"), "AI BUBBLE ATAU PELUANG");
-  assert.strictEqual(hookTitleText("Rp 15.000/hari, anak-anak suka (part 2 of 4)"), "RP 15.000 HARI ANAK-ANAK SUKA");
+  // Written as the caption (punctuation kept, user's call 2026-12-15); only hashtags and emoji go.
+  assert.strictEqual(text, "GAJI 15 JUTA TAPI MAKAN HARUS PAKAI PAYLATER!! TERNYATA INI ALASANNYA..");
+  assert.strictEqual(hookTitleText("AI: Bubble atau Peluang? (Part 1/3) #finance"), "AI: BUBBLE ATAU PELUANG? (PART 1/3)");
+  assert.strictEqual(hookTitleText("Rp 15.000/hari, 100% suka 🚀✨"), "RP 15.000/HARI, 100% SUKA");
   assert.deepStrictEqual(wrapWords("AB CD EF", 5), ["AB CD", "EF"]);
   const ass = buildHookTitleAss(text, 11);
   const dialogue = ass.split("\n").filter((l) => l.startsWith("Dialogue:"));
